@@ -27,5 +27,6 @@ function findFaces(name, wallet) {
     if (!bank && !n.main.size && !w.main.size) s *= .4; else if (!bank && s < .8) s *= .7; // 沒寫哪家銀行，要更像才算
     return [s, f]; }).filter(x => x[0] > .2).sort((x, y) => y[0] - x[0]);
 }
-function autoFace(name, wallet) { const [x] = findFaces(name, wallet); return x && x[0] >= .62 ? x[1] : null; }
+// 前兩名同分表示光看名稱分不出是哪一款（例如 LINE Pay 卡有十幾款），留給使用者自己選
+function autoFace(name, wallet) { const [x, y] = findFaces(name, wallet); return x && x[0] >= .62 && !(y && x[0] - y[0] < 1e-6) ? x[1] : null; }
 if (typeof module !== 'undefined') module.exports = { findFaces, autoFace };

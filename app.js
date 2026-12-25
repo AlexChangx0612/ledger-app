@@ -403,7 +403,7 @@ function openConf(list, old, done, wallet) {
   const day = el('input', { 'aria-label': '結帳日', inputmode: 'numeric', maxlength: 2, placeholder: '沒有就空白', value: edit && old.close ? old.close : '', autocomplete: 'off', oninput: () => draw() });
   let pick = edit && isCard ? store.get('faces', {})[old.name] : undefined, t = 0; const look = el('div');
   function showFace() {
-    const l = findFaces(plain(name.value), wal.value), auto = l[0] && l[0][0] >= .62 ? l[0][1] : null, now = pick === undefined ? auto : FACE_LIST.find(f => f[2] === pick) || null;
+    const l = findFaces(plain(name.value), wal.value), auto = autoFace(plain(name.value), wal.value), now = pick === undefined ? auto : FACE_LIST.find(f => f[2] === pick) || null;
     const opts = [...new Set([now, auto, ...l.map(x => x[1])].filter(Boolean))].slice(0, 14), title = now ? now[1].split('|')[0] : opts.length ? '下面挑一張像的' : name.value.trim() ? '目錄裡沒有這張卡，先用底色' : '打卡名就會自動找卡面', color = (edit && faceOf(old.name)) || FACES[config.cards.filter(c => c.close).length % FACES.length];
     look.replaceChildren(el('div', { class: 'facebox' }, cardArt(now, color, 126, 'big'), el('p', { class: 'sub', role: 'status' }, title)), ...(opts.length > 1 || opts.length && !now || pick === '' ? [el('div', { class: 'faces' }, opts.map(f => btn({ 'aria-pressed': String(f === now), 'aria-label': f[1].split('|')[0], onclick: () => { pick = f === auto ? undefined : f[2]; tick(); showFace(); } }, cardArt(f, color, 44))), btn({ class: 'none', 'aria-pressed': String(!now), onclick: () => { pick = ''; tick(); showFace(); } }, '不用')) ] : []));
   }
