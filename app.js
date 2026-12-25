@@ -28,8 +28,7 @@ const monthName = m => m.slice(0, 4) + ' 年 ' + Number(m.slice(5)) + ' 月';
 const shift = (m, k) => monthText(monthIndex(m) + k);
 const cardOf = name => (config ? config.cards : []).find(c => c.name === name);
 const sum = list => money(list.reduce((s, r) => s + r[F.amount], 0));
-const emoji = s => { const m = /^\S+/.exec(s || ''); return m && /\p{Extended_Pictographic}/u.test(m[0]) ? m[0].match(/\p{Extended_Pictographic}\uFE0F?/u)[0] : '·'; };
-const plain = s => s.replace(/^[\p{Extended_Pictographic}\uFE0F]+\s*/u, '');
+const emoji = s => (ICON.exec(s || '') || ['·'])[0];
 let toastTimer;
 function toast(t) { const n = $('#toast'); n.textContent = t; n.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('on'), 3500); }
 
@@ -187,8 +186,55 @@ function setupView() {
   const last = store.get('last', 0);
   return [el('div', { class: 'head' }, el('h1', {}, conn && config ? '設定' : '連接你的試算表')), conn && config && statusBox(),
     conn && config && el('div', { class: 'card' }, el('button', { type: 'button', class: 'row', onclick: () => sync(true) }, el('span', { class: 'mid' }, '立即同步', el('span', { class: 's' }, last ? '上次成功 ' + new Date(last).toLocaleString('zh-TW') : '還沒同步過'))), el('button', { type: 'button', class: 'row', onclick: exportCsv }, el('span', { class: 'mid' }, '匯出 CSV 備份', el('span', { class: 's' }, current().length + ' 列' + (queue.length ? '，含 ' + queue.length + ' 筆待送' : ''))))),
-    conn && config && el('p', { class: 'sub', style: 'margin-top:12px' }, '卡片、結帳日、類別在 Google 試算表的「設定」工作表修改，改完按立即同步。'),
+    ...(conn && config ? [el('h2', {}, '信用卡與付款方式'), el('div', { class: 'card' }, config.cards.map(c => el('button', { type: 'button', class: 'row', onclick: () => openConf('card', c) }, el('span', { class: 'mid' }, el('span', { class: 't' }, c.name), el('span', { class: 's' }, closeText(c.close, c.early))), el('span', { class: 's', 'aria-hidden': 'true' }, '›'))), addRow('新增信用卡或付款方式', () => openConf('card'))),
+      ...[['支出', config.expense], ['收入', config.income]].flatMap(([k, l]) => [el('h2', {}, k + '類別'), el('div', { class: 'chips' }, l.map(n => el('button', { type: 'button', class: 'chip', onclick: () => openConf(k, { name: n }) }, n)), el('button', { type: 'button', class: 'chip new', onclick: () => openConf(k) }, '＋ 新增'))])] : []),
     conn && config && el('h2', {}, '更換連線'), box, err, el('button', { type: 'button', class: 'main', style: 'margin-top:8px', onclick: connect }, '連線')].filter(Boolean);
+}
+const addRow = (t, act) => el('button', { type: 'button', class: 'row link', onclick: act }, '＋ ' + t);
+// 結帳日規則用白話講
+function closeText(d, early) {
+  if (!d) return '照日期算當月';
+  if (early) return d === 1 ? '整個月都算當月' : d + ' 號起算當月，1～' + (d - 1) + ' 號算上個月';
+  return d === 31 ? '整個月都算當月' : '1～' + d + ' 號算當月，' + (d + 1) + ' 號起算下個月';
+}
+// 新增或修改卡片、類別。list：card／支出／收入；old：要改的那個；done(name)：新增成功後
+function openConf(list, old, done, wallet) {
+  const dlg = $('#conf'), isCard = list === 'card', what = isCard ? '付款方式' : list + '類別', edit = !!old;
+  const name = el('input', { 'aria-label': '名稱', maxlength: 30, placeholder: isCard ? '例如 國泰CUBE卡' : '例如 🐶 寵物', value: edit ? old.name : '', disabled: edit, autocomplete: 'off' });
+  const wal = el('input', { 'aria-label': 'Apple Pay 卡名', maxlength: 60, placeholder: '沒有就空白', value: edit ? old.wallet : wallet || '', autocomplete: 'off' });
+  const day = el('input', { 'aria-label': '結帳日', inputmode: 'numeric', maxlength: 2, placeholder: '沒有就空白', value: edit && old.close ? old.close : '', autocomplete: 'off', oninput: () => draw() });
+  let early = edit && old.close ? old.early : null; const rule = el('div'), err = el('p', { class: 'err', role: 'alert' });
+  const close = () => /^([1-9]|[12]\d|3[01])$/.test(day.value.trim()) ? Number(day.value) : 0;
+  function draw() { const d = close(); rule.replaceChildren(...(d ? [el('h2', {}, d + ' 號前後刷的，算哪個月的帳？'), el('div', { class: 'card' }, [true, false].map(v => el('button', { type: 'button', class: 'row pick', 'aria-pressed': String(early === v), onclick: () => { early = v; err.textContent = ''; draw(); } }, closeText(d, v))))] : [])); }
+  async function send(op) {
+    err.textContent = '';
+    const item = { name: edit ? old.name : withIcon(name.value, isCard ? '💳' : '🏷️ ') };
+    if (op !== 'remove') {
+      if (!plain(item.name)) { err.textContent = '請輸入名稱。'; return; }
+      if (isCard) {
+        if (day.value.trim() && !close()) { err.textContent = '結帳日要在 1 到 31 之間。'; return; }
+        if (close() && early === null) { err.textContent = '請選上面哪一種算法。'; return; }
+        Object.assign(item, { wallet: cleanText(wal.value, 60), close: close(), early: close() ? early : false });
+      }
+    } else if (current().some(r => isCard ? r[F.payment] === old.name : r[F.kind] === list && r[F.category] === old.name)) { err.textContent = '已經有帳用到「' + plain(old.name) + '」，不能刪除。'; return; }
+    else if (!confirm('刪除「' + plain(old.name) + '」？')) return;
+    buttons.forEach(b => { b.disabled = true; }); err.textContent = '寫入試算表中…';
+    try {
+      while (busy) await new Promise(r => setTimeout(r, 200)); // 等進行中的同步結束，免得舊設定蓋回來
+      busy = true; let r;
+      try { r = await call({ action: 'config', op, list, item }); } finally { busy = false; }
+      if (!r.ok) throw new Error(r.error === '不認得的動作' ? '試算表端的程式還是舊版，要先更新才能用這個功能。' : r.error);
+      config = r.config; version = ''; store.set('config', config); store.set('version', '');
+      dlg.close(); if (!$('#sheet').open) render(); toast(op === 'remove' ? '已刪除' : edit ? '已修改' : '已新增「' + plain(item.name) + '」'); if (done) done(item.name); sync();
+    } catch (e) { buttons.forEach(b => { b.disabled = false; }); err.textContent = e instanceof TypeError || e instanceof SyntaxError || e.name === 'AbortError' ? '連不上試算表。新增設定需要網路，請稍後再按一次。' : e.message; }
+  }
+  const ok = (!edit || isCard) && el('button', { type: 'button', class: 'main', onclick: () => send(edit ? 'edit' : 'add') }, edit ? '儲存修改' : '新增');
+  const del = edit && el('button', { type: 'button', class: 'link danger', onclick: () => send('remove') }, '刪除'), buttons = [ok, del].filter(Boolean);
+  dlg.replaceChildren(el('div', { class: 'form' }, el('div', { class: 'top' }, el('button', { type: 'button', class: 'link', onclick: () => dlg.close() }, '取消'), el('strong', {}, (edit ? '' : '新增') + what), del || el('span', { class: 'link' })),
+    el('div', { class: 'card' }, el('label', { class: 'field' }, '名稱', name), isCard && el('label', { class: 'field' }, 'Apple Pay 卡名', wal), isCard && el('label', { class: 'field' }, '結帳日', day)),
+    isCard && el('p', { class: 'sub', style: 'margin-top:8px' }, 'Apple Pay 卡名要和「錢包」裡顯示的完全一樣，刷卡才會自動認得。現金、轉帳這類不用填結帳日。'), rule,
+    edit && el('p', { class: 'sub', style: 'margin-top:12px' }, '名稱不能改，因為之前的帳是用這個名稱記的。' + (isCard ? '改結帳日只影響之後記的帳。' : '')), err, ok));
+  draw(); dlg.showModal(); if (!edit) name.focus();
 }
 async function exportCsv() {
   const head = ['編號', '期次', '總期數', '收支', '日期', '帳單月份', '金額', '類別', '備註', '付款方式', '商家', '總額', '狀態', '來源'];
@@ -208,6 +254,8 @@ function openForm(id) {
   const auto = () => billingMonth(e.date, e.kind === '收入' ? null : cardOf(e.payment));
   if (e.month === auto() || (f && f[F.kind] === '支出' && !f[F.payment])) e.month = '';
   const bases = basesOf(e.id);
+  const unknown = f && f[F.status] === PENDING && !f[F.payment] ? /（卡片：(.+)）$/.exec(e.note) : null; // Apple Pay 用了還沒設定的卡
+  if (unknown) { e.note = e.note.slice(0, unknown.index); const hit = config.cards.find(c => c.wallet === unknown[1]); if (hit) { e.payment = hit.name; e.month = ''; } }
   let refund = e.amount < 0, custom = ![1, 3, 6, 12, 24].includes(e.terms);
   const dlg = $('#sheet'), body = el('div', { class: 'form' });
   const amount = el('input', { inputmode: 'decimal', 'aria-label': '金額', placeholder: '0', autocomplete: 'off', value: e.amount ? String(Math.abs(e.amount)) : '', disabled: partial, oninput: () => summary() });
@@ -216,6 +264,7 @@ function openForm(id) {
   const err = el('p', { class: 'err', role: 'alert' }), info = el('p', { class: 'sub num', 'aria-live': 'polite', style: 'margin:12px 4px 0' }), rest = el('div');
   const value = () => { const n = parseAmount(amount.value.replace('$', '')); return n ? money(Math.abs(n) * ((refund || n < 0) && e.kind === '支出' ? -1 : 1)) : 0; };
   const chip = (t, on, act, off) => el('button', { type: 'button', class: 'chip', 'aria-pressed': String(on), disabled: off, onclick: act }, t);
+  const addChip = (list, key, wallet) => el('button', { type: 'button', class: 'chip new', onclick: () => openConf(list, null, n => { e[key] = n; if (key === 'payment') e.month = ''; draw(); }, wallet) }, wallet ? '＋ 新增這張卡' : '＋ 新增');
   function summary() {
     const v = value();
     if (partial) { info.textContent = '這是搬過來的分期，只有第 ' + f[F.term] + '～' + g[g.length - 1][F.term] + ' 期，只能改類別和備註。'; return; }
@@ -232,8 +281,9 @@ function openForm(id) {
     const opts = [...new Set([shift(base, -2), shift(base, -1), base, shift(base, 1), shift(base, 2), e.month || base])].sort();
     const sel = el('select', { 'aria-label': '帳單月份', disabled: partial, onchange: () => { e.month = sel.value === base ? '' : sel.value; summary(); } }, opts.map(m => el('option', { value: m, selected: m === (e.month || base) }, monthName(m) + (m === base ? '（自動）' : ''))));
     rest.replaceChildren(...[
-      !inc && [el('h2', {}, '付款方式'), el('div', { class: 'chips' }, names.map(n => chip(n, e.payment === n, set('payment', n), partial)))],
-      el('h2', {}, '類別'), el('div', { class: 'chips' }, (inc ? config.income : config.expense).map(n => chip(n, e.category === n, set('category', n)))),
+      unknown && !e.payment && !config.cards.some(c => c.wallet === unknown[1]) && el('div', { class: 'note' }, '這張卡還沒設定：' + unknown[1], el('div', { style: 'margin-top:8px' }, addChip('card', 'payment', unknown[1]))),
+      !inc && [el('h2', {}, '付款方式'), el('div', { class: 'chips' }, names.map(n => chip(n, e.payment === n, set('payment', n), partial)), !partial && addChip('card', 'payment'))],
+      el('h2', {}, '類別'), el('div', { class: 'chips' }, (inc ? config.income : config.expense).map(n => chip(n, e.category === n, set('category', n))), addChip(e.kind, 'category')),
       !inc && !partial && [el('h2', {}, '分期'), el('div', { class: 'chips' }, [1, 3, 6, 12, 24].map(n => chip(n === 1 ? '一次付清' : n + ' 期', !custom && e.terms === n, () => { custom = false; e.terms = n; draw(); })), chip('自訂', custom, () => { custom = true; if (e.terms === 1) e.terms = 2; draw(); })),
         custom && el('div', { class: 'card', style: 'margin-top:8px' }, el('label', { class: 'field' }, '期數', el('input', { type: 'number', inputmode: 'numeric', min: 2, max: 60, value: e.terms, oninput: ev => { e.terms = Number(ev.target.value) || 0; if (Number.isInteger(e.terms) && e.terms > 0 && e.terms <= 60) summary(); } })))],
       !partial && el('div', { class: 'card', style: 'margin-top:20px' }, el('label', { class: 'field' }, e.terms > 1 ? '第 1 期算入' : '算入', sel))].flat(2).filter(Boolean));

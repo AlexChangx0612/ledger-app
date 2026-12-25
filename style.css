@@ -38,6 +38,9 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .money { display: flex; align-items: center; gap: 8px; margin: 10px 0; padding: 4px 14px; background: var(--card); border-radius: var(--r); } .money input { flex: 1; min-width: 0; border: 0; background: none; font-size: 36px; font-weight: 700; min-height: 60px; outline: 0; } .money span { font-size: 24px; color: var(--soft); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; } .chip { min-height: 44px; padding: 0 14px; border-radius: 12px; background: var(--card); border: 1.5px solid transparent; } .chip[aria-pressed=true] { background: var(--tint); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .chip:disabled, .field input:disabled, .field select:disabled, .money input:disabled { opacity: .55; }
+.chip.new { background: none; border: 1.5px dashed var(--accent); color: var(--accent); }
+.row.link { padding: 10px 14px; color: var(--accent); font-weight: 600; }
+.row.pick[aria-pressed=true] { background: var(--tint); color: var(--accent); font-weight: 600; }
 .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 4px 14px; border-top: 1px solid var(--line); } .field:first-child { border-top: 0; } .field input, .field select { border: 0; background: none; text-align: right; min-height: 44px; min-width: 0; flex: 1; outline-offset: -2px; }
 .main { display: block; width: 100%; min-height: 52px; margin-top: 18px; border-radius: var(--r); background: var(--accent); color: var(--on); font-weight: 700; font-size: 17px; } .main:disabled { opacity: .5; }
 .err { color: var(--bad); margin: 10px 4px 0; min-height: 1.4em; }

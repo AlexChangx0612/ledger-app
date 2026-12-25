@@ -43,3 +43,8 @@ function parseAmount(t) {
   const s = String(t === undefined || t === null ? '' : t).replace(/\s/g, '');
   return /^-?(\d+|\d{1,3}(,\d{3})+)(\.\d{1,2})?$/.test(s) ? Number(s.replace(/,/g, '')) : null;
 }
+
+// 名稱前面的圖示與文字分開看，「餐費」和「☕️ 餐費」算同一個
+const ICON = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\uFE0F\u200D]+/u;
+function plain(s) { return String(s).replace(ICON, '').trim(); }
+function withIcon(name, icon) { const t = cleanText(name, 30); return ICON.test(t) ? t : icon + t; }
