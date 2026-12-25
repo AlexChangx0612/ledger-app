@@ -96,7 +96,7 @@ async function sync(loud) {
     const net = e instanceof TypeError || e.name === 'AbortError' || e instanceof SyntaxError;
     failed = true; status = net ? '連不上試算表，稍後會自動再送' : e.message;
     if (loud) toast(status);
-  } finally { busy = false; if (!$('#sheet').open) render(); }
+  } finally { busy = false; if (!$('#sheet').open) refresh(); }
   const tap = again; again = false;
   if (tap || (!failed && queue.some(q => !seen.has(q.stamp)))) sync(tap); // 送出途中又記的，接著送
 }
@@ -133,20 +133,38 @@ const sq = (name, color) => el('span', { class: 'sq', 'aria-hidden': 'true', sty
 const btn = (attrs, ...kids) => el('button', { type: 'button', ...attrs }, ...kids);
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-// 由下往上滑出的頁面；可以按住上緣往下拉關閉
-function openSheet(dlg, body, onclose) {
+const EASE = 'cubic-bezier(.32,.72,0,1)', SPRING = 'linear(0, .075, .246, .451, .647, .812, .935, 1.017, 1.063, 1.082, 1.082, 1.07, 1.054, 1.037, 1.022, 1.01, 1.001, .996, .994, .993, .994, .995, .996, .998, .999, 1)';
+const move = (n, frames, ms, easing = EASE, more) => calm() || !n ? null : n.animate(frames, { duration: ms, easing, ...more });
+// 輕微震動：iPhone 網頁沒有正式的震動功能，借用系統開關被切換時的回饋；不支援的機型就沒有
+const tick = (() => { const box = el('label', { style: 'display:none', 'aria-hidden': 'true' }, el('input', { type: 'checkbox', switch: true, tabindex: -1 })); document.head.append(box); return () => { try { box.click(); } catch { /* 沒有就算了 */ } }; })();
+// 手指按下的地方亮起來
+document.addEventListener('pointerdown', ev => {
+  const n = ev.target.closest('.pill button, button.pill, .tabs, .add, .main, .tile'); if (!n || calm()) return;
+  const r = n.getBoundingClientRect(), d = el('i', { class: 'shine', style: 'left:' + (ev.clientX - r.left) + 'px;top:' + (ev.clientY - r.top) + 'px' }); n.append(d); setTimeout(() => d.remove(), 650);
+}, { passive: true });
+
+// 由下往上滑出的頁面；可以按住上緣往下拉關閉。origin：從哪個按鈕展開出來
+function openSheet(dlg, body, onclose, origin) {
   if (dlg.leaving) { dlg.leaving.cancel(); dlg.leaving = null; dlg.classList.remove('leaving'); }
+  document.documentElement.style.setProperty('--cy', scrollY + innerHeight / 2 + 'px');
+  dlg.classList.toggle('morph', !!origin && !calm()); dlg.origin = origin;
   dlg.replaceChildren(body); body.tabIndex = -1; if (!dlg.open) dlg.showModal(); body.focus({ preventScroll: true }); dlg.onclose = onclose || null; dlg.scrollTop = 0;
+  if (origin && !calm()) {
+    dlg.animate([{ clipPath: hole(dlg, origin), backgroundColor: 'var(--tint)' }, { backgroundColor: 'var(--sheet)', offset: .45 }, { clipPath: 'inset(0px 0px 0px 0px round 34px 34px 0px 0px)', backgroundColor: 'var(--sheet)' }], { duration: 460, easing: EASE });
+    body.animate([{ opacity: 0, transform: 'translateY(26px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 340, delay: 90, easing: EASE, fill: 'backwards' });
+  }
   const top = body.querySelector('.top'); let y0 = null, dy = 0;
   top.addEventListener('pointerdown', ev => { if (!ev.target.closest('button')) { y0 = ev.clientY; dy = 0; top.setPointerCapture(ev.pointerId); } });
-  top.addEventListener('pointermove', ev => { if (y0 !== null) { dy = Math.max(0, ev.clientY - y0); dlg.style.transform = 'translateY(' + dy + 'px)'; } });
-  const end = () => { if (y0 === null) return; y0 = null; if (dy > 130) closeSheet(dlg, dy); else if (dy && !calm()) dlg.animate([{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)' }); dlg.style.transform = ''; };
+  top.addEventListener('pointermove', ev => { if (y0 !== null) { dy = ev.clientY - y0; if (dy < 0) dy = -Math.sqrt(-dy); dlg.style.transform = 'translateY(' + dy + 'px)'; } });
+  const end = () => { if (y0 === null) return; y0 = null; dlg.style.transform = ''; if (dy > 130) closeSheet(dlg, dy); else if (dy) move(dlg, [{ transform: 'translateY(' + dy + 'px)' }, { transform: 'none' }], 480, SPRING); };
   top.addEventListener('pointerup', end); top.addEventListener('pointercancel', end);
 }
+// 整張頁面縮成按鈕大小的那個洞
+function hole(dlg, b) { const w = dlg.offsetWidth, h = dlg.offsetHeight, x = (innerWidth - w) / 2, y = innerHeight - h; return 'inset(' + Math.max(0, b.top - y) + 'px ' + Math.max(0, x + w - b.right) + 'px ' + Math.max(0, y + h - b.bottom) + 'px ' + Math.max(0, b.left - x) + 'px round 31px)'; }
 function closeSheet(dlg, from = 0) {
   if (!dlg.open || dlg.leaving) return;
   if (calm()) { dlg.close(); return; }
-  const a = dlg.animate([{ transform: 'translateY(' + from + 'px)' }, { transform: 'translateY(100%)' }], { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' });
+  const back = dlg.origin && !from, a = dlg.animate(back ? [{ clipPath: 'inset(0px 0px 0px 0px round 34px 34px 0px 0px)', opacity: 1 }, { opacity: 1, offset: .75 }, { clipPath: hole(dlg, dlg.origin), opacity: 0 }] : [{ transform: 'translateY(' + from + 'px)' }, { transform: 'translateY(100%)' }], { duration: back ? 340 : 280, easing: EASE, fill: 'forwards' });
   dlg.leaving = a; dlg.classList.add('leaving');
   a.onfinish = () => { dlg.leaving = null; dlg.classList.remove('leaving'); dlg.close(); a.cancel(); };
 }
@@ -154,19 +172,72 @@ const sheetTop = (dlg, title, action, err) => el('div', { class: 'top' }, el('i'
 
 const TABS = [['month', '帳單', 'receipt-text'], ['plans', '分期', 'layers'], ['year', '年度', 'chart-no-axes-column'], ['setup', '設定', 'settings']];
 let split = 'card', only = null; // 帳單頁：看各卡或各類別；only：明細只看哪一個
-function go(t) { tab = t; only = null; render(); scrollTo(0, 0); }
+let fresh = null, drawn = [], barKey = '', shownTotal = '';
+const ready = () => !!(conn && config);
+const timed = () => ready() && (tab === 'month' || tab === 'year');
+// 換頁：往哪邊走，內容就從哪邊進來
+function enter(dir) { const v = $('#view'); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); clearTimeout(enter.t); enter.t = setTimeout(() => v.classList.remove('enter'), 1100); move(v, [{ opacity: 0, transform: 'translateX(' + dir * 44 + 'px)' }, { opacity: 1, transform: 'none' }], 420); }
+function go(t) { const d = TABS.findIndex(x => x[0] === t) - TABS.findIndex(x => x[0] === tab); if (d) tick(); tab = t; only = null; render(); scrollTo(0, 0); enter(Math.sign(d) * .5); }
+function step(k) { month = shift(month, tab === 'year' ? 12 * k : k); only = null; tick(); render(); enter(Math.sign(k)); }
+function backToNow() { const d = today().slice(0, 7) < month ? -1 : 1; month = today().slice(0, 7); only = null; tick(); render(); enter(d); }
+// 資料沒變就不重畫，背景同步時畫面不會閃
+function refresh() { const now = [rows, config, problems, queue, off, today()]; if (tab === 'setup' || now.some((x, i) => x !== drawn[i])) render(); else paintStatus(); }
 function render() {
+  drawn = [rows, config, problems, queue, off, today()];
   const bar = $('#bar'), tabs = $('#tabs'), view = $('#view');
-  if (off) { tabs.replaceChildren(); bar.replaceChildren(); view.replaceChildren(empty('layers', '記帳正在另一個分頁使用', '同一時間只能在一個地方記，免得互相蓋掉。', btn({ class: 'main', onclick: () => takeOver(true) }, '改在這裡使用'))); return; }
-  const ready = conn && config, step = tab === 'month' ? k => { month = shift(month, k); only = null; render(); } : k => { month = shift(month, 12 * k); render(); };
-  const title = !ready ? '' : { month: monthName(month), plans: '分期', year: month.slice(0, 4) + ' 年', setup: '設定' }[tab], timed = ready && (tab === 'month' || tab === 'year');
-  const now = today().slice(0, tab === 'year' ? 4 : 7), away = timed && month.slice(0, now.length) !== now;
-  bar.replaceChildren(...(ready ? [el('span', { class: 'side' }, away ? btn({ class: 'pill', onclick: () => { month = today().slice(0, 7); only = null; render(); } }, tab === 'year' ? '今年' : '本月') : null, el('i', { class: 'spin', hidden: !busy })), el('strong', { 'aria-hidden': 'true' }, title),
-    el('span', { class: 'side end' }, timed && el('span', { class: 'pill two' }, btn({ 'aria-label': '上一個', onclick: () => step(-1) }, icon('chevron-left')), btn({ 'aria-label': '下一個', onclick: () => step(1) }, icon('chevron-right'))))] : []));
-  tabs.replaceChildren(...(ready ? [el('div', { class: 'tabs' }, TABS.map(([k, t, i]) => btn({ 'aria-current': tab === k ? 'page' : null, onclick: () => go(k) }, icon(i), el('span', {}, t)))), btn({ class: 'add', 'aria-label': '記一筆', onclick: () => openForm() }, icon('plus'))] : []));
-  view.replaceChildren(...(!ready ? welcomeView() : [el('h1', {}, title), ...{ month: monthView, plans: plansView, year: yearView, setup: setupView }[tab]()].filter(Boolean)));
+  if (off) { barKey = ''; tabs.replaceChildren(); bar.replaceChildren(); view.replaceChildren(empty('layers', '記帳正在另一個分頁使用', '同一時間只能在一個地方記，免得互相蓋掉。', btn({ class: 'main', onclick: () => takeOver(true) }, '改在這裡使用'))); return; }
+  const title = !ready() ? '' : { month: monthName(month), plans: '分期', year: month.slice(0, 4) + ' 年', setup: '設定' }[tab];
+  const now = today().slice(0, tab === 'year' ? 4 : 7), away = timed() && month.slice(0, now.length) !== now, key = [ready(), timed(), tab === 'year', away].join();
+  if (key !== barKey || !bar.firstChild) { // 按鈕留著不重做，按下的彈性才不會斷掉
+    barKey = key;
+    bar.replaceChildren(...(ready() ? [el('span', { class: 'side' }, away && btn({ class: 'pill', onclick: backToNow }, tab === 'year' ? '今年' : '本月'), el('i', { class: 'spin', hidden: !busy })), el('strong', { 'aria-hidden': 'true' }),
+      el('span', { class: 'side end' }, timed() && el('span', { class: 'pill two' }, btn({ 'aria-label': '上一個', onclick: () => step(-1) }, icon('chevron-left')), btn({ 'aria-label': '下一個', onclick: () => step(1) }, icon('chevron-right'))))] : []));
+  }
+  if (bar.children[1]) bar.children[1].textContent = title;
+  drawTabs(tabs);
+  view.replaceChildren(...(!ready() ? welcomeView() : [el('h1', {}, title), ...{ month: monthView, plans: plansView, year: yearView, setup: setupView }[tab]()].filter(Boolean)));
+  paintStatus();
 }
-addEventListener('scroll', () => $('#bar').classList.toggle('on', scrollY > 44), { passive: true });
+// 分頁列：玻璃鏡片滑到選到的那格；也可以按住左右拖
+function drawTabs(tabs) {
+  if (!ready()) { tabs.replaceChildren(); return; }
+  if (!tabs.firstChild) {
+    const lens = el('i', { class: 'lens' }), row = el('div', { class: 'tabs' }, lens, TABS.map(([k, t, i]) => btn({ 'data-tab': k, onclick: () => { if (!dragged) go(k); } }, icon(i), el('span', {}, t))));
+    let x0 = null, dragged = false, over = 0;
+    const cell = ev => { const r = row.getBoundingClientRect(), w = (r.width - 8) / TABS.length; return [w, Math.max(0, Math.min(TABS.length - 1, (ev.clientX - r.left - 4) / w - .5))]; };
+    row.addEventListener('pointerdown', ev => { x0 = ev.clientX; dragged = false; });
+    row.addEventListener('pointermove', ev => {
+      if (x0 === null || (!dragged && Math.abs(ev.clientX - x0) < 8)) return;
+      if (!dragged) { dragged = true; row.setPointerCapture(ev.pointerId); row.classList.add('held'); }
+      const at = cell(ev)[1]; lens.style.setProperty('--i', at); if (Math.round(at) !== over) { over = Math.round(at); tick(); } mark(over);
+    });
+    const mark = n => row.querySelectorAll('button').forEach((b, i) => b.classList.toggle('hot', i === n));
+    const end = ev => { if (x0 === null) return; x0 = null; row.classList.remove('held'); mark(-1); if (dragged) { if (ev.type === 'pointerup' && TABS[over][0] !== tab) go(TABS[over][0]); else drawTabs(tabs); setTimeout(() => { dragged = false; }, 0); } };
+    row.addEventListener('pointerup', end); row.addEventListener('pointercancel', end);
+    tabs.replaceChildren(row, btn({ class: 'add', 'aria-label': '記一筆', onclick: ev => { tick(); openForm(null, ev.currentTarget.getBoundingClientRect()); } }, icon('plus')));
+  }
+  const n = TABS.findIndex(x => x[0] === tab), lens = tabs.querySelector('.lens');
+  if (lens.dataset.at !== undefined && lens.dataset.at !== String(n)) move(lens, [{ scale: '1 1' }, { scale: '1.22 .9', offset: .3 }, { scale: '1 1' }], 520);
+  lens.dataset.at = n; lens.style.setProperty('--i', n);
+  tabs.querySelectorAll('[data-tab]').forEach(b => { if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+}
+// 捲動：上方浮出標題；往下看時分頁列縮小讓出畫面
+let lastY = 0;
+addEventListener('scroll', () => { const y = Math.max(0, scrollY); $('#bar').classList.toggle('on', y > 44); if (Math.abs(y - lastY) > 10) { $('#tabs').classList.toggle('min', y > lastY && y > 90); lastY = y; } }, { passive: true });
+// 左右滑：換月份或年份，內容跟著手指走
+{ const v = $('#view'); let x0 = null, y0 = 0, dx = 0, on = false;
+  v.addEventListener('pointerdown', ev => { x0 = null; if (timed() && ev.isPrimary && ev.clientX > 24 && !ev.target.closest('.scroll')) { x0 = ev.clientX; y0 = ev.clientY; dx = 0; on = false; } });
+  v.addEventListener('pointermove', ev => { if (x0 === null) return; dx = ev.clientX - x0; if (!on) { if (Math.abs(ev.clientY - y0) > 12) { x0 = null; return; } if (Math.abs(dx) < 14) return; on = true; v.setPointerCapture(ev.pointerId); v.style.transition = 'none'; } v.style.transform = 'translateX(' + dx * .55 + 'px)'; v.style.opacity = 1 - Math.min(.55, Math.abs(dx) / 420); });
+  const end = ev => { if (x0 === null) return; x0 = null; if (!on) return; const at = v.style.transform, o = v.style.opacity; v.style.transform = v.style.opacity = v.style.transition = '';
+    if (ev.type === 'pointerup' && Math.abs(dx) > 70) step(dx < 0 ? 1 : -1); else move(v, [{ transform: at, opacity: o }, { transform: 'none', opacity: 1 }], 480, SPRING);
+    addEventListener('click', stop, { capture: true, once: true }); setTimeout(() => removeEventListener('click', stop, { capture: true }), 50); };
+  const stop = ev => { ev.stopPropagation(); ev.preventDefault(); };
+  v.addEventListener('pointerup', end); v.addEventListener('pointercancel', end); }
+// 金額逐位滾動：只有變掉的數字會動
+function rolling(text) {
+  const old = shownTotal, up = parseFloat(text.replace(/[$,]/g, '')) >= parseFloat((old || '0').replace(/[$,]/g, '')); shownTotal = text;
+  return [...text].map((c, i) => { const n = el('span', { 'aria-hidden': 'true' }, c), was = old[old.length - text.length + i]; if (old && was !== c) queueMicrotask(() => move(n, [{ transform: 'translateY(' + (up ? '' : '-') + '.55em) scale(.8)', opacity: 0, filter: 'blur(7px)' }, { transform: 'none', opacity: 1, filter: 'blur(0)' }], 520, SPRING, { delay: i * 26, fill: 'backwards' })); return n; });
+}
 const empty = (i, title, text, more) => el('div', { class: 'empty' }, icon(i), el('strong', {}, title), el('p', {}, text), more);
 function statusText() {
   const bad = queue.filter(q => q.err).length;
@@ -178,11 +249,17 @@ const notice = (attrs, i, t) => btn({ class: 'row notice', ...attrs }, icon(i, '
 function statusBox() { const t = statusText(); return notice({ id: 'status', hidden: !t, onclick: () => { const b = queue.find(q => q.err); if (b && b.op === 'save') openForm(b.id); else sync(true); } }, queue.some(q => q.err) || !queue.length ? 'circle-alert' : 'cloud-upload', t); }
 function paintStatus() { const n = $('#status'); if (n) n.replaceWith(statusBox()); const s = $('#bar .spin'); if (s) s.hidden = !busy; }
 const notices = (...more) => el('div', { class: 'card notices' }, statusBox(), ...more);
-const seg = (opts, on, pick, off) => el('div', { class: 'seg' }, opts.map(([k, t]) => btn({ 'aria-pressed': String(on === k), disabled: off, onclick: () => pick(k) }, t)));
+const segAt = {}; // 記得上次停在哪格，重畫時從那裡滑過去
+function seg(opts, on, pick, off) {
+  const id = opts.map(o => o[0]).join(), n = opts.findIndex(o => o[0] === on), was = segAt[id], thumb = el('i', { class: 'thumb', style: '--n:' + opts.length + ';--i:' + n }); segAt[id] = n;
+  if (was !== undefined && was !== n) queueMicrotask(() => move(thumb, [{ transform: 'translateX(' + was * 100 + '%)' }, { transform: 'translateX(' + n * 100 + '%)' }], 480, SPRING));
+  return el('div', { class: 'seg' }, thumb, opts.map(([k, t]) => btn({ 'aria-pressed': String(on === k), disabled: off, onclick: () => { if (k !== on) tick(); pick(k); } }, t)));
+}
 
 function entryRow(r) {
   const pend = r[F.status] === PENDING, inc = r[F.kind] === '收入';
-  return btn({ class: 'row', onclick: () => openForm(r[F.id]) }, catIcon(r[F.category]),
+  const age = fresh && fresh.id === r[F.id] ? Date.now() - fresh.at : 9e9; // 剛記好的那筆亮一下
+  return btn({ class: 'row' + (age < 2600 ? ' fresh' : ''), style: age < 2600 ? 'animation-delay:-' + age + 'ms' : null, onclick: () => openForm(r[F.id]) }, catIcon(r[F.category]),
     el('span', { class: 'mid' }, el('span', { class: 't f' }, el('span', {}, r[F.note] || plain(r[F.category]) || '未填'), r[F.terms] > 1 && el('span', { class: 'tag num' }, '第 ' + r[F.term] + '/' + r[F.terms] + ' 期'), pend && el('span', { class: 'tag wait' }, '待補'), waiting(r[F.id]) && el('span', { class: 'tag wait' }, '待送')),
       el('span', { class: 's' }, r[F.payment] ? plain(r[F.payment]) : inc ? plain(r[F.category]) : '還沒選卡片')),
     el('span', { class: 'amt num' + (inc || r[F.amount] < 0 ? ' in' : '') }, r[F.amount] ? (inc ? '+' : '') + fmt(r[F.amount]) : '待填'));
@@ -191,18 +268,23 @@ function entryRow(r) {
 function shares(list, onpick) {
   const card = split === 'card', key = card ? F.payment : F.category, names = [...new Set(list.map(r => r[key]))], all = sum(list);
   const parts = names.map(n => [n, sum(list.filter(r => r[key] === n))]).filter(x => x[1]).sort((a, b) => b[1] - a[1]), plus = parts.filter(x => x[1] > 0), base = plus.reduce((s, x) => s + x[1], 0);
-  return el('div', { class: 'card shares' }, el('div', { class: 'pad' }, seg([['card', '各卡'], ['cat', '類別']], split, k => { split = k; only = null; render(); }),
+  return el('div', { class: 'card shares' }, el('div', { class: 'pad' }, seg([['card', '各卡'], ['cat', '類別']], split, k => { split = k; only = null; render(); const c = $('.shares'); c.classList.add('enter'); setTimeout(() => c.classList.remove('enter'), 900); }),
     el('div', { class: 'stack', 'aria-hidden': 'true' }, plus.map(([n, v]) => el('i', { style: 'flex:' + v / base + ' 1 0;background:' + (card ? payColor(n) : catColor(n)) })))),
   parts.map(([n, v]) => { const kids = [card ? payIcon(n) : catIcon(n), el('span', { class: 'mid' }, el('span', { class: 't' }, plain(n) || '還沒選')), el('span', { class: 'pct num' }, all > 0 && v > 0 ? (v / all < .01 ? '<1' : Math.round(v / all * 100)) + '%' : ''), el('span', { class: 'amt num' }, fmt(v))];
     return onpick ? btn({ class: 'row', 'aria-pressed': String(!!only && only[0] === key && only[1] === n), onclick: () => onpick(key, n) }, ...kids) : el('div', { class: 'row' }, ...kids); }));
 }
+function aura(list) {
+  const key = split === 'card' ? F.payment : F.category, c = [...new Set(list.map(r => r[key]))].map(n => [n, sum(list.filter(r => r[key] === n))]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => split === 'card' ? payColor(x[0]) : catColor(x[0]));
+  ['#3f8f6b', '#4a7fc0', '#8a6bc8'].forEach((d, i) => document.documentElement.style.setProperty('--g' + (i + 1), c[i] || d));
+}
 const dayName = d => Number(d.slice(5, 7)) + ' 月 ' + Number(d.slice(8)) + ' 日　週' + '日一二三四五六'[new Date(d + 'T00:00:00Z').getUTCDay()];
-const headline = (total, ...sub) => el('div', { class: 'headline' }, el('p', { class: 'total num' }, fmt(total)), el('p', { class: 'sub num' }, sub.filter(Boolean).join('　')));
+const headline = (total, ...sub) => el('div', { class: 'headline' }, el('p', { class: 'total num', role: 'img', 'aria-label': fmt(total) }, rolling(fmt(total))), el('p', { class: 'sub num' }, sub.filter(Boolean).join('　')));
 const flow = (inc, spent) => inc ? ['收入 ' + fmt(inc), '結餘 ' + fmt(money(inc - spent))] : [];
 function monthView() {
   const all = current(), list = all.filter(r => r[F.month] === month).sort((a, b) => b[F.date].localeCompare(a[F.date]));
   const out = list.filter(r => r[F.kind] === '支出'), inc = sum(list.filter(r => r[F.kind] === '收入')), spent = sum(out), pend = all.filter(r => r[F.status] === PENDING);
   const shown = only ? out.filter(r => r[only[0]] === only[1]) : list, days = [...new Set(shown.map(r => r[F.date]))];
+  aura(out);
   return [headline(spent, '帳單支出', ...flow(inc, spent)),
     notices(problems.length > 0 && notice({ onclick: () => alert('試算表裡有看不懂或不完整的資料，這些可能沒算進統計：\n\n' + problems.slice(0, 15).join('\n')) }, 'circle-alert', '試算表有 ' + problems.length + ' 個問題，點這裡看'),
       pend.length > 0 && notice({ onclick: () => openForm(pend[0][F.id]) }, 'credit-card', pend.length + ' 筆 Apple Pay 還沒選類別，點這裡補')),
@@ -228,6 +310,7 @@ function plansView() {
 }
 function yearView() {
   const y = month.slice(0, 4), list = current().filter(r => r[F.month].startsWith(y)), out = list.filter(r => r[F.kind] === '支出'), inc = list.filter(r => r[F.kind] === '收入');
+  aura(out);
   if (!list.length) return [headline(0, '全年支出'), notices(), empty('chart-no-axes-column', '這一年還沒有帳', '用右上角的箭頭看其他年份。')];
   const ms = [...new Set(list.map(r => r[F.month]))].sort(), byMonth = Array.from({ length: 12 }, (_, i) => { const m = y + '-' + String(i + 1).padStart(2, '0'); return [m, sum(out.filter(r => r[F.month] === m))]; }), top = Math.max(1, ...byMonth.map(x => x[1])), now = today().slice(0, 7);
   const line = (name, l, cls) => el('tr', { class: cls }, el('th', { scope: 'row' }, name), [sum(l), ...ms.map(m => sum(l.filter(r => r[F.month] === m)))].map(v => el('td', { class: 'num' }, v ? v.toLocaleString('en-US') : '–')));
@@ -321,7 +404,7 @@ async function exportCsv() {
 }
 
 // ---- 記一筆／修改 ----
-function openForm(id) {
+function openForm(id, origin) {
   if (!conn || !config) { toast('先連接試算表'); return; }
   const g = id ? groupOf(current(), id) : [], f = g[0], queued = id && queue.find(q => q.id === id && q.op === 'save');
   const partial = !!f && f[F.source] === '匯入' && g.length !== f[F.terms];
@@ -341,7 +424,7 @@ function openForm(id) {
   const err = el('p', { class: 'err', role: 'alert' }), info = el('p', { class: 'hint num', 'aria-live': 'polite' }), rest = el('div');
   const value = () => { const n = parseAmount(amount.value.replace('$', '')); return n ? money(Math.abs(n) * ((refund || n < 0) && e.kind === '支出' ? -1 : 1)) : 0; };
   const add = (list, key, wallet) => openConf(list, null, n => { e[key] = n; if (key === 'payment') e.month = ''; draw(); }, wallet);
-  const tile = n => { const c = faceOf(n), on = e.payment === n; return btn({ class: 'chip tile' + (c ? '' : ' flat'), 'aria-pressed': String(on), disabled: partial, style: c ? '--a:' + c[0] + ';--b:' + c[1] : null, onclick: () => { e.payment = n; e.month = ''; draw(); } }, c ? el('i', { class: 'emv' }) : icon(payGlyph(n)[0]), el('span', {}, plain(n)), on && el('b', { class: 'chosen' }, icon('check'))); };
+  const tile = n => { const c = faceOf(n), on = e.payment === n; return btn({ class: 'chip tile' + (c ? '' : ' flat'), 'aria-pressed': String(on), disabled: partial, style: c ? '--a:' + c[0] + ';--b:' + c[1] : null, onclick: () => { e.payment = n; e.month = ''; tick(); draw(); pop('.tile[aria-pressed=true]'); } }, c ? el('i', { class: 'emv' }) : icon(payGlyph(n)[0]), el('span', {}, plain(n)), on && el('b', { class: 'chosen' }, icon('check'))); };
   function summary() {
     const v = value();
     if (partial) { info.textContent = '這是搬過來的分期，只有第 ' + f[F.term] + '～' + g[g.length - 1][F.term] + ' 期，只能改類別和備註。'; return; }
@@ -351,19 +434,20 @@ function openForm(id) {
     info.textContent = ask + (e.terms > 1 ? '第 1 期 ' + fmt(a.amount) + (a.amount !== b.amount ? '，之後每期 ' + fmt(b.amount) : '，每期相同') + '，' + monthName(a.month) + '～' + monthName(b.month) : '算入 ' + monthName(a.month) + (e.kind === '收入' ? '' : '帳單'));
   }
   let tiles = null;
+  const pop = q => move(rest.querySelector(q), [{ scale: .88 }, { scale: 1 }], 560, SPRING);
   function draw() {
     const inc = e.kind === '收入', base = auto(), at = tiles && tiles.scrollLeft;
     kind.replaceChildren(seg([['支出', '支出'], ['收入', '收入']], e.kind, k => { if (e.kind !== k) { e.kind = k; e.category = ''; e.month = ''; e.terms = 1; custom = false; draw(); } }, partial));
     const names = config.cards.map(c => c.name); if (e.payment && !names.includes(e.payment)) names.push(e.payment);
     const opts = [...new Set([shift(base, -2), shift(base, -1), base, shift(base, 1), shift(base, 2), e.month || base])].sort();
-    const sel = el('select', { 'aria-label': '帳單月份', onchange: () => { e.month = sel.value === base ? '' : sel.value; summary(); } }, opts.map(m => el('option', { value: m, selected: m === (e.month || base) }, monthName(m) + (m === base ? '（自動）' : ''))));
+    const sel = el('select', { 'aria-label': '帳單月份', onchange: () => { e.month = sel.value === base ? '' : sel.value; summary(); } }, opts.map(m => el('option', { value: m, selected: m === (e.month || base) }, monthName(m) + (m === base ? '・自動' : ''))));
     const terms = el('select', { 'aria-label': '分期', onchange: () => { custom = terms.value === 'x'; e.terms = custom ? (e.terms > 1 ? e.terms : 2) : Number(terms.value); draw(); } }, [['1', '一次付清'], ...[3, 6, 12, 24].map(n => [String(n), n + ' 期']), ['x', '自訂']].map(([v, t]) => el('option', { value: v, selected: custom ? v === 'x' : v === String(e.terms) }, t)));
     const many = custom && el('input', { type: 'number', 'aria-label': '期數', inputmode: 'numeric', min: 2, max: 60, value: e.terms, oninput: ev => { e.terms = Number(ev.target.value) || 0; if (Number.isInteger(e.terms) && e.terms > 0 && e.terms <= 60) summary(); } });
     const back = el('input', { type: 'checkbox', switch: true, role: 'switch', 'aria-label': '退款', onchange: () => { refund = back.checked; summary(); } }); back.checked = refund;
     tiles = inc ? null : el('div', { class: 'chips tiles' }, names.map(tile), !partial && btn({ class: 'chip tile new', onclick: () => add('card', 'payment') }, icon('plus'), el('span', {}, '新增')));
     rest.replaceChildren(...[
       unknown && !e.payment && !config.cards.some(c => c.wallet === unknown[1]) && el('div', { class: 'card notices' }, btn({ class: 'row notice', onclick: () => add('card', 'payment', unknown[1]) }, icon('credit-card', 'lead'), el('span', { class: 'mid' }, el('span', { class: 't' }, '新增這張卡'), el('span', { class: 's' }, '還沒設定：' + unknown[1])), icon('chevron-right', 'chev'))),
-      el('h3', {}, '類別'), el('div', { class: 'card pad' }, catGrid(inc ? config.income : config.expense, e.category, n => { e.category = n; draw(); }, () => add(e.kind, 'category'))),
+      el('h3', {}, '類別'), el('div', { class: 'card pad' }, catGrid(inc ? config.income : config.expense, e.category, n => { e.category = n; tick(); draw(); pop('.cat[aria-pressed=true] .ic'); }, () => add(e.kind, 'category'))),
       ...(inc ? [] : [el('h3', {}, '付款方式'), tiles]),
       el('div', { class: 'card gap' }, el('label', { class: 'field' }, '備註', note), el('label', { class: 'field' }, '日期', date), !inc && !partial && el('label', { class: 'field pop' }, '分期', terms), many && el('label', { class: 'field' }, '期數', many), !partial && el('label', { class: 'field pop' }, e.terms > 1 ? '第 1 期算入' : '算入', sel), !inc && !partial && el('label', { class: 'field' }, '退款', back)),
       info].filter(Boolean));
@@ -378,14 +462,15 @@ function openForm(id) {
     const entry = { ...e, amount: v, note: cleanText(note.value), payment: e.kind === '收入' ? '' : e.payment, status: '', month: partial ? f[F.month] : e.month || auto() };
     try { enqueue({ op: 'save', id: e.id, entry, bases }); } catch { err.textContent = '手機存不進去，這筆還沒記。請清出一些空間再試。'; return; }
     try { if (!f && e.kind === '支出') store.set('card', e.payment); } catch { /* 只是記住上次用的卡，存不了沒關係 */ }
-    if (!f) month = entry.month; if (tab === 'setup') tab = 'month';
+    fresh = { id: e.id, at: Date.now() + 250 }; tick();
+    if (!f) month = entry.month; if (!f && tab !== 'month') tab = 'month';
     close(); render(); toast((f ? '修改' : fmt(v)) + ' 已存在手機，正在寫入試算表…'); sync();
   };
   const del = () => { if (!confirm(e.terms > 1 ? '刪除這筆分期的全部期數？' : '刪除這筆？')) return; try { enqueue({ op: 'delete', id: e.id, bases }); } catch { err.textContent = '手機存不進去，還沒刪除。'; return; } close(); render(); toast('正在從試算表刪除…'); sync(); };
   body.append(sheetTop(dlg, f ? '修改' : '記一筆', btn({ class: 'main', onclick: save }, f ? '儲存' : '記下來'), err), kind, el('label', { class: 'money' }, el('span', {}, '$'), amount), rest);
   if (f) body.append(el('div', { class: 'card gap' }, btn({ class: 'row remove', onclick: del }, e.terms > 1 ? '刪除這筆分期' : '刪除這筆')));
   if (queued && queued.err) body.insertBefore(el('div', { class: 'card notices' }, el('div', { class: 'row notice' }, icon('circle-alert', 'lead'), el('span', { class: 'mid' }, queued.err)), btn({ class: 'row remove', onclick: () => { if (!confirm('放棄這次沒送出去的內容？')) return; setQueue(all => all.filter(x => x.id !== id)); close(); render(); sync(); } }, '放棄這次修改')), kind);
-  openSheet(dlg, body, render); fit(); draw(); if (!f) amount.focus();
+  openSheet(dlg, body, render, origin); fit(); draw(); if (!f) amount.focus();
 }
 
 // 同一時間只讓一個分頁運作，免得兩邊互相蓋掉待送的帳
@@ -401,6 +486,6 @@ function takeOver(steal, tries = 5) {
 takeOver(false);
 addEventListener('online', () => sync());
 setInterval(() => { if (queue.length && !document.hidden) sync(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!$('#sheet').open) render(); sync(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!$('#sheet').open) refresh(); sync(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
