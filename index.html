@@ -11,20 +11,22 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="記帳">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#f4f5f2" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#121512" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<header id="bar"></header>
 <main id="view"></main>
 <nav id="tabs" aria-label="主選單"></nav>
 <dialog id="sheet"></dialog>
 <dialog id="conf"></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="rules.js"></script>
+<script src="icons.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
