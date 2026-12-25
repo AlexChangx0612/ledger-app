@@ -59,7 +59,7 @@ function basesOf(id) {
     return (old ? [...old.bases, ...(old.op === 'save' ? [fingerprint(groupOf(apply(rows, old), id))] : [])] : [fingerprint(groupOf(rows, id))]).slice(-20);
 }
 function enqueue(q) { setQueue(all => all.filter(x => x.id !== q.id).concat({ ...q, stamp: Date.now() + Math.random() })); } // 存不進手機會丟出錯誤，表單不會關
-function setRows(r) { store.set('rows', r); rows = r; }
+function setRows(r) { version = ''; store.set('version', ''); store.set('rows', r); rows = r; } // 清掉版本號，下次一定整份重新核對
 function takeSync(r) {
   if (r.unchanged) return;
   setRows(r.rows); config = r.config; problems = r.problems; version = r.version;
