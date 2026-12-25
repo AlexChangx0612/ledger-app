@@ -42,6 +42,34 @@ function apply(list, q) {
 const current = () => queue.reduce(apply, rows);
 const waiting = id => queue.some(q => q.id === id);
 
+// ---- 每月固定（訂閱、會費） ----
+// 備註結尾有「（每月）」就是固定支出。之後每個月各記一筆，編號是「第一筆的編號_m年月」，所以重送、兩支手機同時開都不會重複。
+// 只看最後一筆有沒有這個記號：拿掉就是停止
+const EVERY = '（每月）', every = r => r[F.note].endsWith(EVERY), bare = t => t.endsWith(EVERY) ? t.slice(0, -EVERY.length) : t, label = r => bare(r[F.note]) || plain(r[F.category]) || '未填';
+const rootOf = id => id.replace(/_m20\d{4}$/, ''), period = r => { const m = /_m(20\d\d)(\d\d)$/.exec(r[F.id]); return m ? m[1] + '-' + m[2] : r[F.date].slice(0, 7); };
+const inOrder = l => l.sort((a, b) => (a[F.id] !== rootOf(a[F.id])) - (b[F.id] !== rootOf(b[F.id])) || period(a).localeCompare(period(b)));
+const seriesOf = (list, id) => inOrder(list.filter(r => r[F.terms] === 1 && rootOf(r[F.id]) === rootOf(id)));
+function regulars(list) {
+  const g = {}; for (const r of list) if (r[F.terms] === 1 && r[F.kind] === '支出') (g[rootOf(r[F.id])] ||= []).push(r);
+  return Object.values(g).map(inOrder).filter(l => { const r = l[l.length - 1]; return every(r) && r[F.status] !== PENDING; });
+}
+const daysIn = m => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5)), 0)).getUTCDate();
+const toEntry = r => ({ id: r[F.id], kind: r[F.kind], date: r[F.date], amount: r[F.total], category: r[F.category], note: r[F.note], payment: r[F.payment], merchant: r[F.merchant], terms: r[F.terms], source: r[F.source], month: r[F.month], status: r[F.status] });
+// 最後一筆之後的第 k 個月。31 號的項目遇到小月記在月底，下個月再回到 31 號
+function nthNext(l, k) {
+  const r = l[l.length - 1], m = shift(period(r), k), day = x => Number(x[F.date].slice(8)), d = day(r) === daysIn(r[F.date].slice(0, 7)) ? Math.max(...l.map(day)) : day(r), date = m + '-' + String(Math.min(d, daysIn(m))).padStart(2, '0');
+  return { ...toEntry(r), id: rootOf(r[F.id]) + '_m' + m.replace('-', ''), date, month: billingMonth(date, cardOf(r[F.payment])), source: '每月' };
+}
+function dues(l) { const out = []; for (let k = 1; k <= 60; k++) { const e = nthNext(l, k); if (e.date > today()) break; out.push(e); } return out; }
+const tried = new Set();
+// 剛和試算表同步完才補，才不會用舊資料多記
+function addDue() {
+  if ($('#sheet').open && !$('#sheet').leaving) return; // 正在改帳時先不動
+  const made = regulars(current()).flatMap(dues).filter(e => !tried.has(e.id));
+  for (const e of made) { enqueue({ op: 'save', id: e.id, entry: e, bases: ['[]'], auto: true }); tried.add(e.id); }
+  if (made.length) toast('自動記了每月固定：' + made.slice(0, 3).map(e => (bare(e.note) || plain(e.category)) + ' ' + fmt(e.amount)).join('、') + (made.length > 3 ? '等 ' + made.length + ' 筆' : ''));
+}
+
 // ---- 連線 ----
 async function call(body, to = conn) {
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 40000);
@@ -83,6 +111,7 @@ async function sync(loud) {
       setQueue(all => all.flatMap(x => {
         if (x.stamp !== q.stamp) return [x]; // 送出期間又改過：保留新的那份
         if (good) { wrote++; return []; }
+        if (q.auto && r.code === 'conflict') return []; // 自動記的：別支手機已經記過或刪掉了，以試算表為準
         if (q.op === 'delete' && r.code === 'conflict') { alert(r.error + '。請看過新的內容再決定。'); return []; }
         return [{ ...x, err: (r.error || '試算表寫入的內容和這筆不同') + (r.code === 'conflict' ? '。要用這裡的內容請再按一次儲存，不要就放棄這次修改。' : ''), hold: r.code === 'conflict' || !!r.ok, bases: r.rows ? [fingerprint(r.rows)] : x.bases }];
       }));
@@ -92,6 +121,7 @@ async function sync(loud) {
     if (!r.ok) throw new Error(r.error || '同步失敗');
     takeSync(r); store.set('last', Date.now()); status = '';
     if (queue.length ? loud : wrote || loud) toast(queue.length ? '還有 ' + queue.length + ' 筆沒送出' : wrote ? '已寫入試算表' : '已同步');
+    addDue();
   } catch (e) {
     const net = e instanceof TypeError || e.name === 'AbortError' || e instanceof SyntaxError;
     failed = true; status = net ? '連不上試算表，稍後會自動再送' : e.message;
@@ -192,7 +222,7 @@ function closeSheet(dlg, from = 0) {
 const sheetTop = (dlg, title, action, err) => el('div', { class: 'top' }, el('i', { class: 'grab' }), el('div', { class: 'toprow' }, btn({ class: 'link', onclick: () => closeSheet(dlg) }, '取消'), el('strong', {}, title), action), err);
 
 const pop = q => move($(q), [{ scale: .8, opacity: .3 }, { scale: 1, opacity: 1 }], 560, SPRING);
-const TABS = [['month', '帳單', 'receipt-text'], ['plans', '分期', 'layers'], ['year', '年度', 'chart-no-axes-column'], ['setup', '設定', 'settings']];
+const TABS = [['month', '帳單', 'receipt-text'], ['plans', '固定', 'layers'], ['year', '年度', 'chart-no-axes-column'], ['setup', '設定', 'settings']];
 let split = 'card', only = null, find = null; // 帳單頁：看各卡或各類別；only：明細只看哪一個
 let fresh = null, drawn = [], barKey = '', shownTotal = '';
 const ready = () => !!(conn && config);
@@ -208,7 +238,7 @@ function render() {
   drawn = [rows, config, problems, queue, off, today()];
   const bar = $('#bar'), tabs = $('#tabs'), view = $('#view');
   if (off) { barKey = ''; tabs.replaceChildren(); bar.replaceChildren(); view.replaceChildren(empty('layers', '記帳正在另一個分頁使用', '同一時間只能在一個地方記，免得互相蓋掉。', btn({ class: 'main', onclick: () => takeOver(true) }, '改在這裡使用'))); return; }
-  const title = !ready() ? '' : { month: monthName(month), plans: '分期', year: month.slice(0, 4) + ' 年', setup: '設定' }[tab];
+  const title = !ready() ? '' : { month: monthName(month), plans: '固定支出', year: month.slice(0, 4) + ' 年', setup: '設定' }[tab];
   const now = today().slice(0, tab === 'year' ? 4 : 7), away = timed() && month.slice(0, now.length) !== now, key = [ready(), timed(), tab === 'year', away].join();
   if (key !== barKey || !bar.firstChild) { // 按鈕留著不重做，按下的彈性才不會斷掉
     const same = barKey.split(',', 3).join() === key.split(',', 3).join(), old = same && bar.querySelector('.now'), oldAt = old && old.getBoundingClientRect(); barKey = key;
@@ -284,8 +314,8 @@ function seg(opts, on, pick, off) {
 function entryRow(r) {
   const pend = r[F.status] === PENDING, inc = r[F.kind] === '收入';
   const age = fresh && fresh.id === r[F.id] ? Date.now() - fresh.at : 9e9; // 剛記好的那筆亮一下
-  return btn({ class: 'row line' + (age < 2600 ? ' fresh' : ''), style: age < 2600 ? 'animation-delay:-' + age + 'ms' : null, 'aria-label': [r[F.note] || plain(r[F.category]) || '未填', plain(r[F.category]), r[F.payment] ? plain(r[F.payment]) : inc ? '收入' : '還沒選卡片', r[F.amount] ? fmt(r[F.amount]) : '待填', r[F.terms] > 1 && '第 ' + r[F.term] + '/' + r[F.terms] + ' 期', pend && '待補', waiting(r[F.id]) && '待送'].filter(Boolean).join('，'), onclick: ev => { const b = ev.currentTarget.getBoundingClientRect(); openForm(r[F.id], { left: b.left, right: b.right, top: b.top, bottom: b.bottom, row: true }); } }, catIcon(r[F.category]),
-    el('span', { class: 'mid' }, el('span', { class: 't f' }, el('span', {}, r[F.note] || plain(r[F.category]) || '未填'), r[F.terms] > 1 && el('span', { class: 'tag num' }, '第 ' + r[F.term] + '/' + r[F.terms] + ' 期'), pend && el('span', { class: 'tag wait' }, '待補'), waiting(r[F.id]) && el('span', { class: 'tag wait' }, '待送'))), !inc && payIcon(r[F.payment]),
+  return btn({ class: 'row line' + (age < 2600 ? ' fresh' : ''), style: age < 2600 ? 'animation-delay:-' + age + 'ms' : null, 'aria-label': [label(r), plain(r[F.category]), r[F.payment] ? plain(r[F.payment]) : inc ? '收入' : '還沒選卡片', r[F.amount] ? fmt(r[F.amount]) : '待填', r[F.terms] > 1 && '第 ' + r[F.term] + '/' + r[F.terms] + ' 期', every(r) && '每月固定', pend && '待補', waiting(r[F.id]) && '待送'].filter(Boolean).join('，'), onclick: ev => { const b = ev.currentTarget.getBoundingClientRect(); openForm(r[F.id], { left: b.left, right: b.right, top: b.top, bottom: b.bottom, row: true }); } }, catIcon(r[F.category]),
+    el('span', { class: 'mid' }, el('span', { class: 't f' }, el('span', {}, label(r)), every(r) && el('span', { class: 'tag' }, '每月'), r[F.terms] > 1 && el('span', { class: 'tag num' }, '第 ' + r[F.term] + '/' + r[F.terms] + ' 期'), pend && el('span', { class: 'tag wait' }, '待補'), waiting(r[F.id]) && el('span', { class: 'tag wait' }, '待送'))), !inc && payIcon(r[F.payment]),
     el('span', { class: 'amt num' + (inc || r[F.amount] < 0 ? ' in' : '') }, r[F.amount] ? (inc ? '+' : '') + fmt(r[F.amount]) : '待填'));
 }
 // 各卡／各類別佔比：上面一條彩色長條，下面逐項金額。onpick：點一項只看那一項的明細
@@ -335,18 +365,22 @@ function monthView() {
   ], all.length > 0 && (list.length > 0 || find !== null) && [listHead(count, paint), box])];
 }
 function plansView() {
-  const now = today().slice(0, 7), g = {}, all = current().filter(r => r[F.terms] > 1);
-  for (const r of all) (g[r[F.id]] ||= []).push(r);
+  const now = today().slice(0, 7), g = {}, rows = current(), split = rows.filter(r => r[F.terms] > 1), fixed = regulars(rows).map(l => ({ l, r: l[l.length - 1], next: nthNext(l, 1) })).sort((a, b) => a.next.date.localeCompare(b.next.date));
+  // 還沒到日子的每月固定只在這裡預估，不寫進帳本
+  const all = [...split, ...fixed.flatMap(x => [...x.l.filter(every), ...Array.from({ length: 13 }, (_, i) => { const e = nthNext(x.l, i + 1); return nextRows([], e, cardOf(e.payment))[0]; })])];
+  for (const r of split) (g[r[F.id]] ||= []).push(r);
   const plans = Object.values(g).map(p => { p.sort((a, b) => a[F.term] - b[F.term]); const left = p.filter(r => r[F.month] > now); return { p, left, cur: p.find(r => r[F.month] === now) || (left.length ? p[0] : p[p.length - 1]) }; })
     .sort((a, b) => (b.left.length > 0) - (a.left.length > 0) || b.p[0][F.date].localeCompare(a.p[0][F.date]));
-  const months = Array.from({ length: 12 }, (_, i) => shift(now, i)).map(m => [m, all.filter(r => r[F.month] === m)]).filter(x => x[1].length), later = sum(all.filter(r => r[F.month] > now));
-  if (!plans.length) return [notices(), empty('layers', '還沒有分期', '記一筆時選期數，每一期就會排進各自的月份。')];
-  return [headline(sum(all.filter(r => r[F.month] === now)), '這個月的分期', later ? '之後還有 ' + fmt(later) : ''), notices(), cols(
-    plans.map(x => { const r = x.cur, last = x.p[x.p.length - 1]; return btn({ class: 'card plan', onclick: () => openForm(r[F.id]) },
-      el('span', { class: 'row' }, catIcon(r[F.category]), el('span', { class: 'mid' }, el('span', { class: 't f' }, el('span', {}, r[F.note] || plain(r[F.category])), el('span', { class: 'tag num' }, '第 ' + r[F.term] + '/' + r[F.terms] + ' 期')), el('span', { class: 's' }, plain(r[F.payment]))), el('span', { class: 'amt num' }, fmt(r[F.amount]))),
+  const months = Array.from({ length: 12 }, (_, i) => shift(now, i)).map(m => [m, all.filter(r => r[F.month] === m)]).filter(x => x[1].length), later = sum(split.filter(r => r[F.month] > now)), head = (t, more) => el('div', { class: 'h' }, el('h2', {}, t), more && el('span', { class: 'sub num' }, more));
+  if (!plans.length && !fixed.length) return [notices(), empty('layers', '還沒有固定支出', '記一筆時，在「分期／固定」選期數，或選「每月固定」給訂閱、會費用。')];
+  return [headline(sum(all.filter(r => r[F.month] === now)), '這個月的固定支出', later ? '分期之後還有 ' + fmt(later) : ''), notices(), cols([
+    fixed.length > 0 && [head('每月固定', '每月 ' + fmt(sum(fixed.map(x => x.r)))), el('div', { class: 'card' }, fixed.map(({ r, next }) => btn({ class: 'row', onclick: () => openForm(r[F.id]) }, catIcon(r[F.category]), el('span', { class: 'mid' }, el('span', { class: 't' }, label(r)), el('span', { class: 's num' }, '下次 ' + Number(next.date.slice(5, 7)) + '/' + Number(next.date.slice(8)) + '・' + plain(r[F.payment]))), el('span', { class: 'amt num' }, fmt(r[F.amount])))))],
+    plans.length > 0 && [fixed.length > 0 && head('分期'), plans.map(x => { const r = x.cur, last = x.p[x.p.length - 1]; return btn({ class: 'card plan', onclick: () => openForm(r[F.id]) },
+      el('span', { class: 'row' }, catIcon(r[F.category]), el('span', { class: 'mid' }, el('span', { class: 't f' }, el('span', {}, label(r)), el('span', { class: 'tag num' }, '第 ' + r[F.term] + '/' + r[F.terms] + ' 期')), el('span', { class: 's' }, plain(r[F.payment]))), el('span', { class: 'amt num' }, fmt(r[F.amount]))),
       el('span', { class: 'track', 'aria-hidden': 'true' }, el('i', { style: 'width:' + r[F.term] / r[F.terms] * 100 + '%' })),
-      el('span', { class: 'foot num' }, el('span', {}, '到 ' + monthName(last[F.month])), el('span', {}, x.left.length ? '之後還有 ' + fmt(sum(x.left)) : '最後一期'))); }),
-    months.length > 0 && [el('div', { class: 'h' }, el('h2', {}, '每月要繳')), el('div', { class: 'card' }, months.map(([m, l]) => btn({ class: 'row', onclick: () => { month = m; go('month'); } }, el('span', { class: 'mid' }, el('span', { class: 't' }, monthName(m)), el('span', { class: 's num' }, l.map(r => (r[F.note] || plain(r[F.category])) + ' ' + r[F.term] + '/' + r[F.terms]).join('、'))), el('span', { class: 'amt num' }, fmt(sum(l))), icon('chevron-right', 'chev'))))])];
+      el('span', { class: 'foot num' }, el('span', {}, '到 ' + monthName(last[F.month])), el('span', {}, x.left.length ? '之後還有 ' + fmt(sum(x.left)) : '最後一期'))); })]].filter(Boolean),
+    months.length > 0 && [head('每月要繳'), el('div', { class: 'card' }, months.map(([m, l]) => btn({ class: 'row', onclick: () => { month = m; go('month'); } }, el('span', { class: 'mid' }, el('span', { class: 't' }, monthName(m)), el('span', { class: 's num' }, l.map(r => label(r) + (r[F.terms] > 1 ? ' ' + r[F.term] + '/' + r[F.terms] : '')).join('、'))), el('span', { class: 'amt num' }, fmt(sum(l))), icon('chevron-right', 'chev')))),
+      fixed.length > 0 && el('p', { class: 'hint' }, '每月固定的先照上次金額估，到扣款日才會自動記進帳單。')])];
 }
 function yearView() {
   const y = month.slice(0, 4), list = current().filter(r => r[F.month].startsWith(y)), out = list.filter(r => r[F.kind] === '支出'), inc = list.filter(r => r[F.kind] === '收入');
@@ -463,11 +497,15 @@ function openForm(id, origin) {
   const bases = basesOf(e.id);
   const unknown = f && f[F.status] === PENDING && !f[F.payment] ? /（卡片：(.+)）$/.exec(e.note) : null; // Apple Pay 用了還沒設定的卡
   if (unknown) { e.note = e.note.slice(0, unknown.index); const hit = config.cards.find(c => c.wallet === unknown[1]); if (hit) { e.payment = hit.name; e.month = ''; } }
+  e.note = bare(e.note);
+  // 每月固定：開或關都記在這一串的最後一筆
+  const line = f && f[F.terms] === 1 && f[F.kind] === '支出' ? seriesOf(current(), e.id) : [], tail = line[line.length - 1], isTail = !tail || tail[F.id] === e.id, was = !!tail && tail[F.status] !== PENDING && every(tail); let fixed = was;
+  const catchUp = v => fixed ? dues(isTail ? [...line.slice(0, -1), nextRows([], { ...e, amount: v }, cardOf(e.payment))[0]] : line) : [];
   let refund = e.amount < 0, custom = ![1, 3, 6, 12, 24].includes(e.terms);
   const dlg = $('#sheet'), body = el('div', { class: 'form' });
   const amount = el('input', { inputmode: 'decimal', 'aria-label': '金額', placeholder: '0', autocomplete: 'off', value: e.amount ? String(Math.abs(e.amount)) : '', disabled: partial, oninput: () => { fit(); summary(); } });
   const fit = () => { amount.style.width = Math.max(1, amount.value.length) + .4 + 'ch'; };
-  const note = el('input', { 'aria-label': '備註', placeholder: '例如 午餐', maxlength: 200, value: e.note, enterkeyhint: 'done' });
+  const note = el('input', { 'aria-label': '備註', placeholder: '例如 午餐', maxlength: 190, value: e.note, enterkeyhint: 'done' });
   const date = el('input', { type: 'date', 'aria-label': '日期', value: e.date, disabled: partial, onchange: () => { if (date.value) { e.date = date.value; e.month = ''; draw(); } } });
   const err = el('p', { class: 'err', role: 'alert' }), info = el('p', { class: 'hint num', 'aria-live': 'polite' }), rest = el('div');
   const value = () => { const n = parseAmount(amount.value.replace('$', '')); return n ? money(Math.abs(n) * ((refund || n < 0) && e.kind === '支出' ? -1 : 1)) : 0; };
@@ -478,18 +516,18 @@ function openForm(id, origin) {
     if (partial) { info.textContent = '這是搬過來的分期，只有第 ' + f[F.term] + '～' + g[g.length - 1][F.term] + ' 期，只能改類別和備註。'; return; }
     if (!v) { info.textContent = ''; return; }
     const ask = f && f[F.status] === PENDING && e.terms === 1 && v >= config.threshold ? '滿 ' + fmt(config.threshold) + '，有分期就在上面選期數。' : '';
-    const x = expandEntry({ ...e, amount: v }, cardOf(e.payment)), a = x[0], b = x[x.length - 1];
-    info.textContent = ask + (e.terms > 1 ? '第 1 期 ' + fmt(a.amount) + (a.amount !== b.amount ? '，之後每期 ' + fmt(b.amount) : '，每期相同') + '，' + monthName(a.month) + '～' + monthName(b.month) : '算入 ' + monthName(a.month) + (e.kind === '收入' ? '' : '帳單'));
+    const x = expandEntry({ ...e, amount: v }, cardOf(e.payment)), a = x[0], b = x[x.length - 1], due = catchUp(v);
+    info.textContent = ask + (e.terms > 1 ? '第 1 期 ' + fmt(a.amount) + (a.amount !== b.amount ? '，之後每期 ' + fmt(b.amount) : '，每期相同') + '，' + monthName(a.month) + '～' + monthName(b.month) : '算入 ' + monthName(a.month) + (e.kind === '收入' ? '' : '帳單')) + (fixed ? '。之後每月 ' + Number((isTail ? e.date : tail[F.date]).slice(8)) + ' 號自動記一筆' + (due.length ? '，並補記 ' + due.map(d => Number(d.date.slice(5, 7)) + '/' + Number(d.date.slice(8))).join('、') : '') + '。' : was ? '。之後不再自動記。' : '');
   }
   let tiles = null;
   const pop = q => move(rest.querySelector(q), [{ scale: .88 }, { scale: 1 }], 560, SPRING);
   function draw() {
     const inc = e.kind === '收入', base = auto(), at = tiles && tiles.scrollLeft;
-    kind.replaceChildren(seg([['支出', '支出'], ['收入', '收入']], e.kind, k => { if (e.kind !== k) { e.kind = k; e.category = ''; e.month = ''; e.terms = 1; custom = false; draw(); } }, partial));
+    kind.replaceChildren(seg([['支出', '支出'], ['收入', '收入']], e.kind, k => { if (e.kind !== k) { e.kind = k; e.category = ''; e.month = ''; e.terms = 1; custom = fixed = false; draw(); } }, partial));
     const names = config.cards.map(c => c.name); if (e.payment && !names.includes(e.payment)) names.push(e.payment);
     const opts = [...new Set([shift(base, -2), shift(base, -1), base, shift(base, 1), shift(base, 2), e.month || base])].sort();
     const sel = el('select', { 'aria-label': '帳單月份', onchange: () => { e.month = sel.value === base ? '' : sel.value; summary(); } }, opts.map(m => el('option', { value: m, selected: m === (e.month || base) }, monthName(m) + (m === base ? '・自動' : ''))));
-    const terms = el('select', { 'aria-label': '分期', onchange: () => { custom = terms.value === 'x'; e.terms = custom ? (e.terms > 1 ? e.terms : 2) : Number(terms.value); draw(); } }, [['1', '一次付清'], ...[3, 6, 12, 24].map(n => [String(n), n + ' 期']), ['x', '自訂']].map(([v, t]) => el('option', { value: v, selected: custom ? v === 'x' : v === String(e.terms) }, t)));
+    const terms = el('select', { 'aria-label': '分期', onchange: () => { custom = terms.value === 'x'; fixed = terms.value === 'm'; e.terms = custom ? (e.terms > 1 ? e.terms : 2) : Number(terms.value) || 1; draw(); } }, [['1', '一次付清'], ['m', '每月固定'], ...[3, 6, 12, 24].map(n => [String(n), n + ' 期']), ['x', '自訂']].map(([v, t]) => el('option', { value: v, selected: custom ? v === 'x' : fixed ? v === 'm' : v === String(e.terms) }, t)));
     const many = custom && el('input', { type: 'number', 'aria-label': '期數', inputmode: 'numeric', min: 2, max: 60, value: e.terms, oninput: ev => { e.terms = Number(ev.target.value) || 0; if (Number.isInteger(e.terms) && e.terms > 0 && e.terms <= 60) summary(); } });
     const back = el('input', { type: 'checkbox', switch: true, role: 'switch', 'aria-label': '退款', onchange: () => { refund = back.checked; summary(); } }); back.checked = refund;
     tiles = inc ? null : el('div', { class: 'chips tiles' }, names.map(tile), !partial && btn({ class: 'chip tile new', onclick: () => add('card', 'payment') }, el('span', { class: 'art flat' }, icon('plus')), el('span', { class: 'name' }, '新增')));
@@ -497,24 +535,26 @@ function openForm(id, origin) {
       unknown && !e.payment && !config.cards.some(c => c.wallet === unknown[1]) && el('div', { class: 'card notices' }, btn({ class: 'row notice', onclick: () => add('card', 'payment', unknown[1]) }, icon('credit-card', 'lead'), el('span', { class: 'mid' }, el('span', { class: 't' }, '新增這張卡'), el('span', { class: 's' }, '還沒設定：' + unknown[1])), icon('chevron-right', 'chev'))),
       el('h3', {}, '類別'), el('div', { class: 'card pad' }, catGrid(inc ? config.income : config.expense, e.category, n => { e.category = n; tick(); draw(); pop('.cat[aria-pressed=true] .ic'); }, () => add(e.kind, 'category'))),
       ...(inc ? [] : [el('h3', {}, '付款方式'), tiles]),
-      el('div', { class: 'card gap' }, el('label', { class: 'field' }, '備註', note), el('label', { class: 'field' }, '日期', date), !inc && !partial && el('label', { class: 'field pop' }, '分期', terms), many && el('label', { class: 'field' }, '期數', many), !partial && el('label', { class: 'field pop' }, e.terms > 1 ? '第 1 期算入' : '算入', sel), !inc && !partial && el('label', { class: 'field' }, '退款', back)),
+      el('div', { class: 'card gap' }, el('label', { class: 'field' }, '備註', note), el('label', { class: 'field' }, '日期', date), !inc && !partial && el('label', { class: 'field pop' }, '分期／固定', terms), many && el('label', { class: 'field' }, '期數', many), !partial && el('label', { class: 'field pop' }, e.terms > 1 ? '第 1 期算入' : '算入', sel), !inc && !partial && el('label', { class: 'field' }, '退款', back)),
       info].filter(Boolean));
     if (tiles) { const on = tiles.querySelector('[aria-pressed=true]'); tiles.scrollLeft = at !== null ? at : on ? on.offsetLeft - 20 : 0; }
     summary();
   }
   const kind = el('div');
   const close = () => closeSheet(dlg);
+  const mark = (r, on) => enqueue({ op: 'save', id: r[F.id], entry: { ...toEntry(r), note: bare(r[F.note]) + (on ? EVERY : '') }, bases: basesOf(r[F.id]) });
   const save = () => {
     const v = value(), bad = !v ? (amount.value.trim() ? '金額看不懂，請只打數字，例如 1234 或 12.5。' : '請輸入金額。') : e.kind === '支出' && !cardOf(e.payment) ? '請選付款方式。' : !e.category ? '請選類別。' : !Number.isInteger(e.terms) || e.terms < 1 || e.terms > 60 ? '期數要在 1 到 60 之間。' : '';
     if (bad) { err.textContent = bad; return; }
-    const entry = { ...e, amount: v, note: cleanText(note.value), payment: e.kind === '收入' ? '' : e.payment, status: '', month: partial ? f[F.month] : e.month || auto() };
-    try { enqueue({ op: 'save', id: e.id, entry, bases }); } catch { err.textContent = '手機存不進去，這筆還沒記。請清出一些空間再試。'; return; }
+    const due = was && isTail ? [] : catchUp(v), text = bare(cleanText(note.value)); if (fixed && !was && due.length && !confirm('從 ' + e.date.slice(5).replace('-', '/') + ' 到今天，還會補記 ' + due.length + ' 筆「' + (text || plain(e.category)) + '」。之前已經自己記過的話會重複，要繼續嗎？')) return;
+    const entry = { ...e, amount: v, note: text + ((isTail ? fixed : every(f)) ? EVERY : ''), payment: e.kind === '收入' ? '' : e.payment, status: '', month: partial ? f[F.month] : e.month || auto() };
+    try { if (!isTail && fixed !== was) mark(tail, fixed); enqueue({ op: 'save', id: e.id, entry, bases }); } catch { err.textContent = '手機存不進去，這筆還沒記。請清出一些空間再試。'; return; }
     try { if (!f && e.kind === '支出') store.set('card', e.payment); } catch { /* 只是記住上次用的卡，存不了沒關係 */ }
     fresh = { id: e.id, at: Date.now() + 250 }; tick();
     if (!f) month = entry.month; if (!f && tab !== 'month') tab = 'month';
     close(); render(); toast((f ? '修改' : fmt(v)) + ' 已存在手機，正在寫入試算表…'); sync();
   };
-  const del = () => { if (!confirm(e.terms > 1 ? '刪除這筆分期的全部期數？' : '刪除這筆？')) return; try { enqueue({ op: 'delete', id: e.id, bases }); } catch { err.textContent = '手機存不進去，還沒刪除。'; return; } close(); render(); toast('正在從試算表刪除…'); sync(); };
+  const del = () => { if (!confirm(e.terms > 1 ? '刪除這筆分期的全部期數？' : was && isTail ? '刪除這筆？之後也不會再自動記。' : '刪除這筆？')) return; const prev = isTail && line[line.length - 2]; try { if (prev && every(prev)) mark(prev, false); enqueue({ op: 'delete', id: e.id, bases }); } catch { err.textContent = '手機存不進去，還沒刪除。'; return; } close(); render(); toast('正在從試算表刪除…'); sync(); };
   body.append(sheetTop(dlg, f ? '修改' : '記一筆', btn({ class: 'main', onclick: save }, f ? '儲存' : '記下來'), err), kind, el('label', { class: 'money' }, el('span', {}, '$'), amount), rest);
   if (f) body.append(el('div', { class: 'card gap' }, btn({ class: 'row remove', onclick: del }, e.terms > 1 ? '刪除這筆分期' : '刪除這筆')));
   if (queued && queued.err) body.insertBefore(el('div', { class: 'card notices' }, el('div', { class: 'row notice' }, icon('circle-alert', 'lead'), el('span', { class: 'mid' }, queued.err)), btn({ class: 'row remove', onclick: () => { if (!confirm('放棄這次沒送出去的內容？')) return; setQueue(all => all.filter(x => x.id !== id)); close(); render(); sync(); } }, '放棄這次修改')), kind);
