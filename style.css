@@ -35,16 +35,22 @@ p, h1, h2, h3 { margin: 0; }
 .shine { position: absolute; width: 0; height: 0; pointer-events: none; animation: shine .6s ease-out forwards; } .shine::before { content: ""; position: absolute; inset: -70px; border-radius: 50%; background: radial-gradient(rgb(255 255 255 / .6), transparent 68%); } @keyframes shine { from { opacity: 0; scale: .3; } 25% { opacity: 1; } to { opacity: 0; scale: 1.25; } }
 
 /* 上方列：捲動後才浮出標題 */
-#bar { position: fixed; z-index: 5; inset: 0 0 auto; display: grid; grid-template-columns: auto auto 1fr; gap: 10px; align-items: center; padding: calc(var(--st) + 4px) calc(var(--gr) + var(--cut)) 4px var(--gl); min-height: calc(var(--st) + 52px); pointer-events: none; }
+#bar { position: fixed; z-index: 5; inset: 0 0 auto; display: grid; grid-template-columns: minmax(0, auto) auto 1fr; gap: 10px; align-items: center; padding: calc(var(--st) + 4px) calc(var(--gr) + var(--cut)) 4px var(--gl); min-height: calc(var(--st) + 52px); pointer-events: none; }
 #bar:empty { display: none; }
 #bar::before { content: ""; position: absolute; inset: 0 0 -22px; z-index: -1; -webkit-backdrop-filter: blur(14px) saturate(1.4); backdrop-filter: blur(14px) saturate(1.4); background: linear-gradient(color-mix(in srgb, var(--bg) 62%, transparent), transparent); -webkit-mask: linear-gradient(#000 58%, transparent); mask: linear-gradient(#000 58%, transparent); opacity: 0; transition: opacity .2s; }
 #bar.on::before { opacity: 1; }
-#bar strong { margin-left: 4px; white-space: nowrap; font-weight: 600; opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .3s var(--ease); } #bar.on strong { opacity: 1; transform: none; }
+#bar strong { margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; opacity: 0; transform: translateY(6px); transition: opacity .2s, transform .3s var(--ease); } #bar.on strong { opacity: 1; transform: none; }
 .side { display: flex; align-items: center; gap: 10px; } .side.end { grid-column: 3; justify-content: flex-end; } .side > * { pointer-events: auto; }
 .pill { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 22px; overflow: clip; font-weight: 500; font-size: .94rem; }
 .pill .svg { font-size: 1rem; }
 .pill.two { padding: 0; gap: 0; } .pill.two button { width: 46px; height: 44px; display: grid; place-items: center; border-radius: 22px; } .pill.two .svg { font-size: 1.3rem; }
 .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--soft); animation: turn .8s linear infinite; } @keyframes turn { to { transform: rotate(1turn); } }
+
+/* 記一筆：帳單頁在總額下面，捲過去或在別頁時縮到右上角 */
+.add { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 26px; overflow: clip; white-space: nowrap; font-weight: 600; color: var(--on); background: radial-gradient(120% 100% at 30% 0, rgb(255 255 255 / .26), transparent 55%), var(--tint); box-shadow: inset 0 -6px 12px -6px rgb(255 255 255 / .3), 0 6px 18px color-mix(in srgb, var(--tint) 30%, transparent); }
+.add.big { width: 100%; min-height: 52px; margin-top: 14px; font-size: 1.06rem; } .add.big .svg { font-size: 1.35rem; } .add.big:active { transform: scale(1.02); transition-duration: .15s; } @media (min-width: 600px) { .add.big { width: 320px; } }
+.add.small { min-width: 44px; height: 44px; padding: 0 12px; font-size: .94rem; transition: transform .5s var(--spring), opacity .2s, visibility .2s; } .add.small .svg { font-size: 1.25rem; } .add.small:active { transform: scale(1.07); }
+.home .add.small { position: absolute; right: calc(var(--gr) + var(--cut)); visibility: hidden; opacity: 0; transform: scale(.6); }
 
 main { touch-action: pan-y; transform-origin: 50% var(--cy, 50vh); transition: transform .5s var(--ease); } html:has(#sheet[open]:not(.leaving)) main { transform: scale(.94); }
 main { padding: calc(var(--st) + 54px) var(--gr) calc(env(safe-area-inset-bottom) + 112px) var(--gl); }
@@ -78,8 +84,8 @@ button.row { transition: background .25s; } button.row:active { background: var(
 .empty { display: grid; justify-items: center; gap: 6px; padding: 72px 28px; text-align: center; } .empty > .svg { font-size: 46px; stroke-width: 1.5; color: var(--faint); margin-bottom: 8px; } .empty strong { font-size: 1.18rem; } .empty p { color: var(--soft); font-size: .94rem; } .empty .main { margin-top: 16px; }
 
 /* 佔比、分期、年度 */
-.stack { display: flex; gap: 2px; height: 18px; margin-top: 18px; border-radius: 6px; overflow: hidden; background: var(--fill); } .stack i { min-width: 3px; } .shares .pad { padding-bottom: 12px; } .shares .row { min-height: 52px; } .shares .pad + .row::before { display: none; }
-.enter .stack, .enter .track i { transform-origin: 0 50%; animation: growx .8s var(--ease); } .enter .chart i { transform-origin: 50% 100%; animation: growy .7s var(--spring) backwards; } .enter .chart button:nth-child(n+5) i { animation-delay: .06s; } .enter .chart button:nth-child(n+9) i { animation-delay: .12s; } @keyframes growx { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } } @keyframes growy { from { transform: scaleY(0); } }
+.shares .pad { padding-bottom: 12px; } .shares .row { min-height: 52px; } .shares .pad + .row::before { display: none; }
+.enter .track i { transform-origin: 0 50%; animation: growx .8s var(--ease); } .enter .chart i { transform-origin: 50% 100%; animation: growy .7s var(--spring) backwards; } .enter .chart button:nth-child(n+5) i { animation-delay: .06s; } .enter .chart button:nth-child(n+9) i { animation-delay: .12s; } @keyframes growx { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } } @keyframes growy { from { transform: scaleY(0); } }
 .fresh { animation: fresh 2.4s ease-out; } @keyframes fresh { 0%, 45% { background: var(--wash); } }
 .plan { display: block; width: 100%; padding: 6px 0 14px; } .plan .row { min-height: 58px; } .plan:active { background: var(--press); }
 .track { display: block; height: 6px; margin: 6px 16px 9px; border-radius: 3px; background: var(--fill); overflow: hidden; } .track i { display: block; height: 100%; border-radius: 3px; background: var(--tint); } .foot { display: flex; justify-content: space-between; margin: 0 16px; color: var(--soft); font-size: .82rem; }
@@ -97,19 +103,18 @@ button.row { transition: background .25s; } button.row:active { background: var(
 /* 下方浮動分頁列 */
 #tabs { position: fixed; z-index: 6; left: 0; right: 0; bottom: max(12px, calc(env(safe-area-inset-bottom) - 10px)); display: flex; justify-content: center; gap: 10px; padding: 0 16px; pointer-events: none; }
 #tabs::before { content: ""; position: absolute; z-index: -1; inset: -34px 0 -60px; -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); background: linear-gradient(transparent, color-mix(in srgb, var(--bg) 60%, transparent) 70%); -webkit-mask: linear-gradient(transparent, #000 55%); mask: linear-gradient(transparent, #000 55%); } #tabs:empty { display: none; }
-.tabs, .add { pointer-events: auto; touch-action: none; }
+.tabs { pointer-events: auto; touch-action: none; }
 .tabs { flex: 1; max-width: 420px; display: flex; padding: 4px; border-radius: 32px; overflow: clip; transition: max-width .5s var(--ease); }
 .tabs button { position: relative; z-index: 1; flex: 1; display: grid; justify-items: center; align-content: center; gap: 2px; height: 54px; font-size: 11px; font-weight: 500; transition: color .2s, height .45s var(--ease); } .tabs .svg { font-size: 23px; transition: transform .5s var(--spring); } .tabs span { transition: opacity .2s, margin .45s var(--ease); } .tabs [aria-current=page], .tabs .hot { color: var(--tint); font-weight: 600; } .tabs .hot .svg { transform: scale(1.14); }
 .tabs.held [aria-current=page]:not(.hot) { color: inherit; }
 .lens { position: absolute; top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / 4); border-radius: 28px; background: var(--lens); box-shadow: 0 2px 10px rgb(0 0 0 / .1), inset 0 1px 1px rgb(255 255 255 / .4); transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .55s var(--spring), scale .4s var(--spring); } .held .lens { transition: transform .08s linear, scale .3s var(--spring); scale: 1.1 1.08; }
-.add { position: relative; flex: none; width: 62px; height: 62px; display: grid; place-items: center; border-radius: 50%; overflow: clip; background: radial-gradient(120% 100% at 30% 0, rgb(255 255 255 / .38), transparent 55%), color-mix(in srgb, var(--tint) 92%, transparent); color: var(--on); font-size: 28px; box-shadow: inset 0 -6px 12px -6px rgb(255 255 255 / .35), 0 8px 24px color-mix(in srgb, var(--tint) 38%, transparent); transition: transform .5s var(--spring), width .45s var(--ease), height .45s var(--ease); } .add:active { transform: scale(1.12); } .cat:active .ic { transform: scale(.93); }
-#tabs.min .tabs { max-width: 290px; } #tabs.min .tabs button { height: 42px; } #tabs.min .tabs span { opacity: 0; margin-bottom: -17px; } #tabs.min .add { width: 50px; height: 50px; } #tabs { align-items: center; }
+.cat:active .ic { transform: scale(.93); }
+#tabs.min .tabs { max-width: 290px; } #tabs.min .tabs button { height: 42px; } #tabs.min .tabs span { opacity: 0; margin-bottom: -17px; } #tabs { align-items: center; }
 
 /* 滑出的頁面 */
 /* 按鈕之間會互相推擠、黏住再分開 */
 #goo { position: fixed; z-index: 4; inset: 0 0 auto; height: calc(var(--st) + 90px); pointer-events: none; filter: url(#melt); } #goo:empty { display: none; } #goo i { position: absolute; border-radius: 22px; background: var(--blob); }
 .tabs, .pill.two, .now, .cat, .seg .thumb { transition-property: transform, max-width, scale, background; transition-duration: .5s; transition-timing-function: var(--spring); }
-#tabs:has(.add:active) .tabs { transform: translateX(-5px) scaleX(.985); } #tabs:has(.tabs button:active) .add { transform: translateX(3px) scale(.96); } .tabs.pull { transform: translateX(6px) scaleX(1.02); } .add.hot { transform: scale(1.18); }
 .pill.two:has(button:first-child:active) { transform: translateX(-4px) scale(1.04, .97); } .pill.two:has(button:last-child:active) { transform: translateX(4px) scale(1.04, .97); } #bar:has(.two button:first-child:active) .now { transform: translateX(-4px) scale(.96); } #bar:has(.now:active) .two { transform: translateX(4px) scale(.97); }
 .cat:has(+ .cat:active) { transform: translateX(-3px) scale(.97); } .cat:active + .cat { transform: translateX(3px) scale(.97); }
 .seg:has(button:active:not([aria-pressed=true])) .thumb { scale: .96 .92; }
