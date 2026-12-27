@@ -325,7 +325,7 @@ function shares(list, onpick) {
   return el('div', { class: 'card shares' }, el('div', { class: 'pad' }, seg([['card', '各卡'], ['cat', '類別']], split, k => { split = k; only = null; render(); const c = $('.shares'); c.classList.add('enter'); setTimeout(() => c.classList.remove('enter'), 900); }),
     el('div', { class: 'stack', 'aria-hidden': 'true' }, plus.map(([n, v]) => el('i', { style: 'flex:' + v / base + ' 1 0;background:' + (card ? payColor(n) : catColor(n)) })))),
   parts.map(([n, v]) => { const kids = [card ? payIcon(n) : catIcon(n), el('span', { class: 'mid' }, el('span', { class: 't' }, plain(n) || '還沒選')), el('span', { class: 'pct num' }, all > 0 && v > 0 ? (v / all < .01 ? '<1' : Math.round(v / all * 100)) + '%' : ''), el('span', { class: 'amt num' }, fmt(v))];
-    return onpick ? btn({ class: 'row', 'aria-pressed': String(!!only && only[0] === key && only[1] === n), onclick: () => onpick(key, n) }, ...kids) : el('div', { class: 'row' }, ...kids); }));
+    return btn({ class: 'row', 'aria-pressed': String(!!only && only[0] === key && only[1] === n), onclick: () => onpick(key, n) }, ...kids); }));
 }
 function aura(list) {
   const key = split === 'card' ? F.payment : F.category, c = [...new Set(list.map(r => r[key]))].map(n => [n, sum(list.filter(r => r[key] === n))]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => split === 'card' ? payColor(x[0]) : catColor(x[0]));
@@ -386,14 +386,25 @@ function yearView() {
   const y = month.slice(0, 4), list = current().filter(r => r[F.month].startsWith(y)), out = list.filter(r => r[F.kind] === '支出'), inc = list.filter(r => r[F.kind] === '收入');
   aura(out);
   if (!list.length) return [headline(0, '全年支出'), notices(), empty('chart-no-axes-column', '這一年還沒有帳', '用右上角的箭頭看其他年份。')];
-  const ms = [...new Set(list.map(r => r[F.month]))].sort(), byMonth = Array.from({ length: 12 }, (_, i) => { const m = y + '-' + String(i + 1).padStart(2, '0'); return [m, sum(out.filter(r => r[F.month] === m))]; }), top = Math.max(1, ...byMonth.map(x => x[1])), now = today().slice(0, 7);
-  const line = (name, l, cls) => el('tr', { class: cls }, el('th', { scope: 'row' }, name), [sum(l), ...ms.map(m => sum(l.filter(r => r[F.month] === m)))].map(v => el('td', { class: 'num' }, v ? fmt(v) : '–')));
-  const table = (title, key, names, l) => l.length ? [el('div', { class: 'h' }, el('h2', {}, title)), el('div', { class: 'card scroll', tabindex: 0, role: 'region', 'aria-label': title }, el('table', {}, el('tr', {}, el('th', {}, ''), el('th', { scope: 'col' }, '合計'), ms.map(m => el('th', { scope: 'col' }, Number(m.slice(5)) + ' 月'))),
-    [...new Set([...names, ...l.map(r => r[key])])].filter(n => l.some(r => r[key] === n)).map(n => line(plain(n) || '還沒選', l.filter(r => r[key] === n))), line('合計', l, 'sum')))] : [];
+  const byMonth = Array.from({ length: 12 }, (_, i) => { const m = y + '-' + String(i + 1).padStart(2, '0'); return [m, sum(out.filter(r => r[F.month] === m))]; }), top = Math.max(1, ...byMonth.map(x => x[1])), now = today().slice(0, 7);
+  const used = list.map(r => r[F.month]).sort(), ms = byMonth.map(x => x[0]).filter(m => m >= used[0] && m <= used[used.length - 1]), card = split === 'card';
   return [headline(sum(out), '全年支出', ...flow(sum(inc), sum(out))), notices(), cols([
-    out.length > 0 && el('div', { class: 'card chart' }, byMonth.map(([m, v]) => btn({ class: m === now ? 'now' : '', 'aria-label': Number(m.slice(5)) + ' 月 ' + fmt(v), onclick: () => { month = m; go('month'); } }, el('i', { style: 'height:' + Math.max(0, v / top * 100) + '%' }), el('span', { class: 'num' }, Number(m.slice(5)))))),
-    out.length > 0 && shares(out)],
-    [...table('各卡每月', F.payment, config.cards.map(c => c.name), out), ...table('類別每月', F.category, config.expense, out), ...table('收入每月', F.category, config.income, inc)])];
+    out.length > 0 && el('div', { class: 'card chart' }, byMonth.map(([m, v]) => btn({ class: m === now ? 'now' : '', 'aria-label': Number(m.slice(5)) + ' 月 ' + fmt(v), onclick: () => { month = m; go('month'); } }, el('i', { style: '--v:' + Math.max(0, v / top) }), el('span', { class: 'num' }, Number(m.slice(5))))))],
+    [out.length > 0 && el('div', { class: 'card trends' }, el('div', { class: 'pad' }, seg([['card', '各卡'], ['cat', '類別']], split, k => { split = k; opened = ''; render(); })), trends(out, card ? F.payment : F.category, ms)),
+      inc.length > 0 && [el('div', { class: 'h' }, el('h2', {}, '收入')), el('div', { class: 'card trends' }, trends(inc, F.category, ms))]].filter(Boolean))];
+}
+// 一列一張卡或一個類別：小長條看趨勢（各列用自己的比例），點開列出每個月的金額，再點月份就看那個月的明細
+let opened = '';
+const whole = n => fmt(Math.round(n));
+function trends(l, key, ms) {
+  const now = today().slice(0, 7), pay = key === F.payment, all = sum(l), names = [...new Set(l.map(r => r[key]))].map(n => { const mine = l.filter(r => r[key] === n); return [n, sum(mine), ms.map(m => sum(mine.filter(r => r[F.month] === m)))]; }).sort((a, b) => b[1] - a[1]);
+  return names.flatMap(([n, total, by]) => {
+    const id = key + n + l[0][F.kind], on = opened === id, top = Math.max(1, ...by), part = v => Math.max(0, v / top * 100) + '%', name = plain(n) || '還沒選';
+    return [btn({ class: 'row', 'aria-expanded': String(on), 'aria-label': name + '，全年 ' + whole(total) + '，' + (on ? '收起' : '看每個月'), onclick: () => { opened = on ? '' : id; tick(); render(); if (!on) move($('.months'), [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], 320); } },
+      pay ? payIcon(n) : catIcon(n), el('span', { class: 'mid' }, el('span', { class: 't' }, name), el('span', { class: 'bars', 'aria-hidden': 'true' }, by.map((v, i) => el('i', { class: ms[i] === now ? 'now' : '', style: 'height:' + part(v) })))),
+      el('span', { class: 'sums num' }, el('b', {}, whole(total)), el('span', {}, all > 0 && total > 0 ? (total / all < .01 ? '<1' : Math.round(total / all * 100)) + '%' : '')), icon('chevron-right', 'chev')),
+    on && el('div', { class: 'months' }, ms.map((m, i) => btn({ disabled: !l.some(r => r[key] === n && r[F.month] === m), 'aria-label': Number(m.slice(5)) + ' 月 ' + whole(by[i]) + '，看明細', onclick: () => { month = m; go('month'); if (l[0][F.kind] === '支出') { split = pay ? 'card' : 'cat'; only = [key, n]; render(); } } }, el('span', { class: 'num' }, Number(m.slice(5)) + ' 月'), el('span', { class: 'lane' }, el('i', { class: m === now ? 'now' : '', style: 'width:' + part(by[i]) })), el('span', { class: 'num' }, by[i] ? whole(by[i]) : '–'))))];
+  }).filter(Boolean);
 }
 
 // ---- 設定 ----
@@ -442,9 +453,9 @@ function openConf(list, old, done, wallet) {
     look.replaceChildren(el('div', { class: 'facebox' }, cardArt(now, color, 126, 'big'), el('p', { class: 'sub', role: 'status' }, title)), ...(opts.length > 1 || opts.length && !now || pick === '' ? [el('div', { class: 'faces' }, opts.map(f => btn({ 'aria-pressed': String(f === now), 'aria-label': f[1].split('|')[0], onclick: () => { pick = f === auto ? undefined : f[2]; tick(); showFace(); } }, cardArt(f, color, 44))), btn({ class: 'none', 'aria-pressed': String(!now), onclick: () => { pick = ''; tick(); showFace(); } }, '不用')) ] : []));
   }
   if (isCard) for (const n of [name, wal]) n.addEventListener('input', () => { clearTimeout(t); t = setTimeout(showFace, 250); });
-  let early = edit && old.close ? old.early : null; const rule = el('div'), err = el('p', { class: 'err', role: 'alert' });
+  let mode = edit && old.close ? (old.early ? 'a' : 'c') : ''; const ways = d => [['a', d, true], d > 1 && ['b', d - 1, false], ['c', d, false]].filter(Boolean), chosen = () => ways(close()).find(w => w[0] === mode); const rule = el('div'), err = el('p', { class: 'err', role: 'alert' });
   const close = () => /^([1-9]|[12]\d|3[01])$/.test(day.value.trim()) ? Number(day.value) : 0;
-  function draw() { const d = close(); rule.replaceChildren(...(d ? [el('h3', {}, d + ' 號前後刷的，算哪個月的帳？'), el('div', { class: 'card' }, [true, false].map(v => el('button', { type: 'button', class: 'row pick', 'aria-pressed': String(early === v), onclick: () => { early = v; err.textContent = ''; draw(); } }, el('span', { class: 'mid' }, closeText(d, v)), icon('check', 'tick'))))] : [])); }
+  function draw() { const d = close(); rule.replaceChildren(...(d ? [el('h3', {}, d + ' 號前後刷的，算哪個月的帳？'), el('div', { class: 'card' }, ways(d).map(([m, n, early]) => el('button', { type: 'button', class: 'row pick', 'aria-pressed': String(mode === m), onclick: () => { mode = m; err.textContent = ''; draw(); } }, el('span', { class: 'mid' }, closeText(n, early)), icon('check', 'tick'))))] : [])); }
   async function send(op) {
     err.textContent = '';
     const item = { name: edit ? old.name : withIcon(name.value, isCard ? '💳' : '🏷️ ') };
@@ -452,8 +463,8 @@ function openConf(list, old, done, wallet) {
       if (!plain(item.name)) { err.textContent = '請輸入名稱。'; return; }
       if (isCard) {
         if (day.value.trim() && !close()) { err.textContent = '結帳日要在 1 到 31 之間。'; return; }
-        if (close() && early === null) { err.textContent = '請選上面哪一種算法。'; return; }
-        Object.assign(item, { wallet: cleanText(wal.value, 60), close: close(), early: close() ? early : false });
+        if (close() && !chosen()) { err.textContent = '請選上面哪一種算法。'; return; }
+        const way = close() ? chosen() : ['', 0, false]; Object.assign(item, { wallet: cleanText(wal.value, 60), close: way[1], early: way[2] }); // 結帳日當天算下一期＝前一天為界
       }
     } else if (current().some(r => isCard ? r[F.payment] === old.name : r[F.kind] === list && r[F.category] === old.name)) { err.textContent = '已經有帳用到「' + plain(old.name) + '」，不能刪除。'; return; }
     else if (!confirm('刪除「' + plain(old.name) + '」？')) return;
@@ -510,7 +521,13 @@ function openForm(id, origin) {
   const err = el('p', { class: 'err', role: 'alert' }), info = el('p', { class: 'hint num', 'aria-live': 'polite' }), rest = el('div');
   const value = () => { const n = parseAmount(amount.value.replace('$', '')); return n ? money(Math.abs(n) * ((refund || n < 0) && e.kind === '支出' ? -1 : 1)) : 0; };
   const add = (list, key, wallet) => openConf(list, null, n => { e[key] = n; if (key === 'payment') e.month = ''; draw(); }, wallet);
-  const tile = n => { const c = faceOf(n), on = e.payment === n; return btn({ class: 'chip tile' + (c ? '' : ' flat'), 'aria-pressed': String(on), disabled: partial, onclick: () => { e.payment = n; e.month = ''; tick(); draw(); pop('.tile[aria-pressed=true]'); } }, c ? cardArt(face(n), c, 72) : el('span', { class: 'art flat' }, icon(payGlyph(n)[0])), el('span', { class: 'name' }, plain(n)), on && el('b', { class: 'chosen' }, icon('check'))); };
+  // 整列都可以點，打開的是 iPhone 內建的選單；看得到的圖示和名稱畫在底下
+  const choose = (label, key, list, text, pic, make, off) => {
+    const now = e[key], names = now && !list.includes(now) ? [...list, now] : list;
+    const sel = el('select', { 'aria-label': label, disabled: off, onchange: () => { if (sel.value === '+') { draw(); make(); return; } e[key] = sel.value; if (key === 'payment') e.month = ''; tick(); draw(); move(rest.querySelector('.choose[data-key=' + key + '] .pic'), [{ scale: .8 }, { scale: 1 }], 560, SPRING); } },
+      !now && el('option', { value: '', selected: true, disabled: true }, '請選擇'), names.map(n => el('option', { value: n, selected: n === now }, text(n))), !off && el('option', { value: '+' }, '＋ 新增' + label));
+    return el('label', { class: 'field pop choose', 'data-key': key }, label, el('span', { class: 'pic', 'aria-hidden': 'true' }, now && pic(now), el('span', { class: now ? '' : 'none' }, now ? plain(now) : '請選擇')), sel);
+  };
   function summary() {
     const v = value();
     if (partial) { info.textContent = '這是搬過來的分期，只有第 ' + f[F.term] + '～' + g[g.length - 1][F.term] + ' 期，只能改類別和備註。'; return; }
@@ -519,25 +536,19 @@ function openForm(id, origin) {
     const x = expandEntry({ ...e, amount: v }, cardOf(e.payment)), a = x[0], b = x[x.length - 1], due = catchUp(v);
     info.textContent = ask + (e.terms > 1 ? '第 1 期 ' + fmt(a.amount) + (a.amount !== b.amount ? '，之後每期 ' + fmt(b.amount) : '，每期相同') + '，' + monthName(a.month) + '～' + monthName(b.month) : '算入 ' + monthName(a.month) + (e.kind === '收入' ? '' : '帳單')) + (fixed ? '。之後每月 ' + Number((isTail ? e.date : tail[F.date]).slice(8)) + ' 號自動記一筆' + (due.length ? '，並補記 ' + due.map(d => Number(d.date.slice(5, 7)) + '/' + Number(d.date.slice(8))).join('、') : '') + '。' : was ? '。之後不再自動記。' : '');
   }
-  let tiles = null;
-  const pop = q => move(rest.querySelector(q), [{ scale: .88 }, { scale: 1 }], 560, SPRING);
   function draw() {
-    const inc = e.kind === '收入', base = auto(), at = tiles && tiles.scrollLeft;
+    const inc = e.kind === '收入', base = auto();
     kind.replaceChildren(seg([['支出', '支出'], ['收入', '收入']], e.kind, k => { if (e.kind !== k) { e.kind = k; e.category = ''; e.month = ''; e.terms = 1; custom = fixed = false; draw(); } }, partial));
-    const names = config.cards.map(c => c.name); if (e.payment && !names.includes(e.payment)) names.push(e.payment);
     const opts = [...new Set([shift(base, -2), shift(base, -1), base, shift(base, 1), shift(base, 2), e.month || base])].sort();
     const sel = el('select', { 'aria-label': '帳單月份', onchange: () => { e.month = sel.value === base ? '' : sel.value; summary(); } }, opts.map(m => el('option', { value: m, selected: m === (e.month || base) }, monthName(m) + (m === base ? '・自動' : ''))));
     const terms = el('select', { 'aria-label': '分期', onchange: () => { custom = terms.value === 'x'; fixed = terms.value === 'm'; e.terms = custom ? (e.terms > 1 ? e.terms : 2) : Number(terms.value) || 1; draw(); } }, [['1', '一次付清'], ['m', '每月固定'], ...[3, 6, 12, 24].map(n => [String(n), n + ' 期']), ['x', '自訂']].map(([v, t]) => el('option', { value: v, selected: custom ? v === 'x' : fixed ? v === 'm' : v === String(e.terms) }, t)));
     const many = custom && el('input', { type: 'number', 'aria-label': '期數', inputmode: 'numeric', min: 2, max: 60, value: e.terms, oninput: ev => { e.terms = Number(ev.target.value) || 0; if (Number.isInteger(e.terms) && e.terms > 0 && e.terms <= 60) summary(); } });
     const back = el('input', { type: 'checkbox', switch: true, role: 'switch', 'aria-label': '退款', onchange: () => { refund = back.checked; summary(); } }); back.checked = refund;
-    tiles = inc ? null : el('div', { class: 'chips tiles' }, names.map(tile), !partial && btn({ class: 'chip tile new', onclick: () => add('card', 'payment') }, el('span', { class: 'art flat' }, icon('plus')), el('span', { class: 'name' }, '新增')));
     rest.replaceChildren(...[
       unknown && !e.payment && !config.cards.some(c => c.wallet === unknown[1]) && el('div', { class: 'card notices' }, btn({ class: 'row notice', onclick: () => add('card', 'payment', unknown[1]) }, icon('credit-card', 'lead'), el('span', { class: 'mid' }, el('span', { class: 't' }, '新增這張卡'), el('span', { class: 's' }, '還沒設定：' + unknown[1])), icon('chevron-right', 'chev'))),
-      el('h3', {}, '類別'), el('div', { class: 'card pad' }, catGrid(inc ? config.income : config.expense, e.category, n => { e.category = n; tick(); draw(); pop('.cat[aria-pressed=true] .ic'); }, () => add(e.kind, 'category'))),
-      ...(inc ? [] : [el('h3', {}, '付款方式'), tiles]),
+      el('div', { class: 'card gap' }, choose('類別', 'category', inc ? config.income : config.expense, n => n, n => catIcon(n), () => add(e.kind, 'category')), !inc && choose('付款方式', 'payment', config.cards.map(c => c.name), plain, payIcon, () => add('card', 'payment'), partial)),
       el('div', { class: 'card gap' }, el('label', { class: 'field' }, '備註', note), el('label', { class: 'field' }, '日期', date), !inc && !partial && el('label', { class: 'field pop' }, '分期／固定', terms), many && el('label', { class: 'field' }, '期數', many), !partial && el('label', { class: 'field pop' }, e.terms > 1 ? '第 1 期算入' : '算入', sel), !inc && !partial && el('label', { class: 'field' }, '退款', back)),
       info].filter(Boolean));
-    if (tiles) { const on = tiles.querySelector('[aria-pressed=true]'); tiles.scrollLeft = at !== null ? at : on ? on.offsetLeft - 20 : 0; }
     summary();
   }
   const kind = el('div');
