@@ -229,7 +229,7 @@ const ready = () => !!(conn && config);
 const timed = () => ready() && (tab === 'month' || tab === 'year');
 // 換頁：往哪邊走，內容就從哪邊進來
 function enter(dir) { const v = $('#view'); v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); clearTimeout(enter.t); enter.t = setTimeout(() => v.classList.remove('enter'), 1100); move(v, [{ opacity: 0, transform: 'translateX(' + dir * 44 + 'px)' }, { opacity: 1, transform: 'none' }], 420); }
-function go(t) { const d = TABS.findIndex(x => x[0] === t) - TABS.findIndex(x => x[0] === tab); if (d) tick(); tab = t; only = find = null; render(); scrollTo(0, 0); enter(Math.sign(d) * .5); }
+function go(t) { if (t !== tab) unfolded = ''; const d = TABS.findIndex(x => x[0] === t) - TABS.findIndex(x => x[0] === tab); if (d) tick(); tab = t; only = find = null; render(); scrollTo(0, 0); enter(Math.sign(d) * .5); }
 function step(k) { month = shift(month, tab === 'year' ? 12 * k : k); only = find = null; tick(); render(); enter(Math.sign(k)); }
 function backToNow() { const d = today().slice(0, 7) < month ? -1 : 1; month = today().slice(0, 7); only = find = null; tick(); render(); enter(d); }
 // 資料沒變就不重畫，背景同步時畫面不會閃
@@ -424,15 +424,23 @@ function connectBox(done) {
 }
 const welcomeView = () => [el('div', { class: 'welcome' }, el('img', { src: 'icon-180.png', alt: '', width: 88, height: 88 }), el('h1', {}, '連接你的試算表'), el('p', { class: 'sub' }, '貼上連線碼。帳只存在你自己的 Google 試算表。'), ...connectBox())];
 const catGrid = (list, on, pick, add) => el('div', { class: 'chips cats' }, list.map(n => btn({ class: 'chip cat', 'aria-pressed': String(on === n), onclick: () => pick(n) }, catIcon(n, 'big'), el('span', {}, plain(n)))), btn({ class: 'chip cat new', onclick: add }, el('span', { class: 'ic big' }, icon('plus')), el('span', {}, '新增')));
+// 設定頁平常只有四列，點開哪列才看裡面；一次只開一列
+let unfolded = '';
 function setupView() {
   const last = store.get('last', 0), chev = () => icon('chevron-right', 'chev'), dlg = $('#conf');
+  const line = (mark, t, sub, onclick, more) => btn({ class: 'row', onclick }, mark, el('span', { class: 'mid' }, el('span', { class: 't' }, t), sub && el('span', { class: 's' }, sub)), more);
+  const fold = (id, mark, t, sub, body) => { const on = unfolded === id; return [
+    btn({ class: 'row fold', 'aria-expanded': String(on), onclick: () => { unfolded = on ? '' : id; tick(); render(); if (!on) move($('.inside'), [{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], 320); } }, mark, el('span', { class: 'mid' }, el('span', { class: 't' }, t), el('span', { class: 's' }, sub)), chev()),
+    on && el('div', { class: 'inside' }, body())]; };
+  const cats = (k, l, i, c) => fold(k, sq(i, c), k + '類別', l.length + ' 個', () => el('div', { class: 'pad' }, catGrid(l, null, n => openConf(k, { name: n }), () => openConf(k))));
   return [el('p', { class: 'sub intro' }, '帳都在你自己的 Google 試算表裡'), notices(), cols([
-    el('div', { class: 'card' }, btn({ class: 'row', onclick: () => sync(true) }, sq('refresh-cw', '#0a7aff'), el('span', { class: 'mid' }, el('span', { class: 't' }, '立即同步'), el('span', { class: 's' }, last ? '上次成功 ' + new Date(last).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '還沒同步過'))),
-      btn({ class: 'row', onclick: exportCsv }, sq('share', '#27a55a'), el('span', { class: 'mid' }, el('span', { class: 't' }, '匯出備份'), el('span', { class: 's' }, 'CSV，' + current().length + ' 列' + (queue.length ? '，含 ' + queue.length + ' 筆待送' : '')))),
-      btn({ class: 'row', onclick: () => openSheet(dlg, el('div', { class: 'form' }, sheetTop(dlg, '更換連線', el('span')), ...connectBox(() => closeSheet(dlg)))) }, sq('link', '#7d8590'), el('span', { class: 'mid' }, el('span', { class: 't' }, '更換連線')), chev())),
-    el('div', { class: 'h' }, el('h2', {}, '付款方式')),
-    el('div', { class: 'card' }, config.cards.map(c => btn({ class: 'row', onclick: () => openConf('card', c) }, payIcon(c.name), el('span', { class: 'mid' }, el('span', { class: 't' }, plain(c.name)), el('span', { class: 's' }, closeText(c.close, c.early))), chev())), btn({ class: 'row link', onclick: () => openConf('card') }, el('span', { class: 'lead' }, icon('plus')), '新增信用卡或付款方式'))],
-    [['支出', config.expense], ['收入', config.income]].flatMap(([k, l]) => [el('div', { class: 'h' }, el('h2', {}, k + '類別')), el('div', { class: 'card pad' }, catGrid(l, null, n => openConf(k, { name: n }), () => openConf(k)))]))];
+    el('div', { class: 'card' },
+      fold('sync', sq('refresh-cw', '#0a7aff'), '同步與備份', last ? '上次同步 ' + new Date(last).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '還沒同步過', () => [
+        line(sq('refresh-cw', '#0a7aff'), '立即同步', '', () => sync(true)),
+        line(sq('share', '#27a55a'), '匯出備份', 'CSV，' + current().length + ' 列' + (queue.length ? '，含 ' + queue.length + ' 筆待送' : ''), exportCsv),
+        line(sq('link', '#7d8590'), '更換連線', '', () => openSheet(dlg, el('div', { class: 'form' }, sheetTop(dlg, '更換連線', el('span')), ...connectBox(() => closeSheet(dlg)))), chev())]),
+      fold('card', sq('credit-card', '#5856d6'), '付款方式', config.cards.length + ' 個', () => [config.cards.map(c => line(payIcon(c.name), plain(c.name), closeText(c.close, c.early), () => openConf('card', c), chev())), btn({ class: 'row link', onclick: () => openConf('card') }, el('span', { class: 'lead' }, icon('plus')), '新增信用卡或付款方式')]))],
+    el('div', { class: 'card' }, cats('支出', config.expense, 'tag', '#f08a00'), cats('收入', config.income, 'banknote', '#27a55a')))];
 }
 // 結帳日規則用白話講
 function closeText(d, early) {
