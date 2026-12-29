@@ -126,11 +126,22 @@ function takeSync(r) {
   setRows(r.rows); config = r.config; problems = r.problems; version = r.version;
   store.set('config', config); store.set('problems', problems); store.set('version', version);
 }
+// 剛刷完卡打開 App：直接跳出那一筆，金額和卡片都帶好。每筆只跳一次；正在做別的事就不打斷
+let came = Date.now();
+function paidAt(id) { const t = /^ap(\d{4})(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)\d{6}_/.exec(id); return t ? +new Date(t[1], t[2] - 1, t[3], t[4], t[5], t[6]) : 0; }
+function greet() {
+  if (off || document.hidden || Date.now() - came > 30000 || document.querySelector('dialog[open]') || find !== null) return;
+  const met = store.get('met', []), age = r => Date.now() - paidAt(r[F.id]);
+  const r = current().filter(r => r[F.status] === PENDING && !met.includes(r[F.id]) && age(r) < 6 * 3600e3).sort((a, b) => age(a) - age(b))[0];
+  if (!r) return;
+  try { store.set('met', met.concat(r[F.id]).slice(-50)); } catch { return; } // 記不住就不跳，免得每次打開都跳同一筆
+  openForm(r[F.id]);
+}
 async function sync(loud) {
   if (!conn || off) return;
   if (busy) { again = again || !!loud; return; } // 正在同步時按的，結束後再跑一次
   busy = true; status = '同步中…'; paintStatus();
-  const todo = queue.slice(), seen = new Set(todo.map(q => q.stamp)); let failed = false, wrote = 0;
+  const todo = queue.slice(), seen = new Set(todo.map(q => q.stamp)); let failed = false, wrote = 0, ok = false;
   try {
     for (const q of todo) {
       if (q.hold) continue; // 有衝突，等使用者決定
@@ -162,11 +173,12 @@ async function sync(loud) {
     store.set('last', Date.now()); status = '';
     if (queue.length ? loud : wrote || loud) toast(queue.length ? '還有 ' + queue.length + ' 筆沒送出' : wrote ? '已寫入試算表' : '已同步');
     addDue();
+    ok = true;
   } catch (e) {
     const net = e instanceof TypeError || e.name === 'AbortError' || e instanceof SyntaxError;
     failed = true; status = net ? '連不上試算表，稍後會自動再送' : e.message;
     if (loud) toast(status);
-  } finally { busy = false; if (!$('#sheet').open) refresh(); }
+  } finally { busy = false; if (!$('#sheet').open) refresh(); if (ok) greet(); }
   const tap = again; again = false;
   if (tap || (!failed && (queue.some(q => !seen.has(q.stamp)) || unsent().length))) sync(tap); // 送出途中又記的，接著送
 }
@@ -682,6 +694,6 @@ function takeOver(steal, tries = 5) {
 takeOver(false);
 addEventListener('online', () => sync());
 setInterval(() => { if ((queue.length || unsent().length) && !document.hidden) sync(); }, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!$('#sheet').open) refresh(); sync(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { came = Date.now(); if (!$('#sheet').open) refresh(); sync(); } });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
